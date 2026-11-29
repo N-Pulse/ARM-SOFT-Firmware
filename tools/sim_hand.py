@@ -15,8 +15,13 @@ ACTIONS = ('OPEN_HAND', 'CLOSE_HAND', 'PINCH', 'ROTATE_WRIST_R', 'ROTATE_WRIST_L
 FIELDS = ('target', 'reference', 'position', 'velocity', 'requested_percent',
           'applied_percent', 'feedback_age_ms', 'kp', 'ki', 'kd')
 GROUPS = ((0, 2), (2, 3), (5, 3), (8, 3), (11, 3))
-HELP = ('start | neutral | rest | intent NAME | finger NAME DEG [PWM] | '
-        'pos | status | test | stop | quit')
+HELP = (
+    'start | neutral | rest | open | close | pinch\n'
+    'NAME_open | NAME_close (thumb, index, middle, ring, little)\n'
+    'wrist_palm | wrist_dorsi | wrist_right | wrist_left\n'
+    'NAME DEG [LIMIT] (e.g. index 20 or index 20 15; LIMIT in %)\n'
+    'pos | status | test | stop | quit'
+)
 
 
 def main():
@@ -157,7 +162,26 @@ def main():
                 with self.lock: self.testing = False
 
         def execute(self, text):
+            # Keyboard shortcuts; firmware intent names remain unchanged.
+            aliases = {
+                "open": "OPEN_HAND",
+                "close": "CLOSE_HAND",
+                "pinch": "PINCH",
+                "wrist_palm": "WRIST_PALM",
+                "wrist_dorsi": "WRIST_DORSI",
+                "wrist_right": "ROTATE_WRIST_R",
+                "wrist_left": "ROTATE_WRIST_L",
+            }
+            for finger in ("thumb", "index", "middle", "ring", "little"):
+                for direction in ("open", "close"):
+                    aliases[f"{finger}_{direction}"] = f"{finger}_{direction}".upper()
+            shortcut = text.strip().lower()
+            if shortcut in aliases:
+                text = "intent " + aliases[shortcut]
             words = text.split()
+            # Allow "index 20 [LIMIT]" instead of "finger index 20 [LIMIT]".
+            if len(words) in (2, 3) and words[0].lower() in MOTORS:
+                words = ["finger", words[0].lower(), *words[1:]]
             if not words: return True
             with self.lock:
                 if words[0] in ('stop', 'quit') and len(words) == 1:
