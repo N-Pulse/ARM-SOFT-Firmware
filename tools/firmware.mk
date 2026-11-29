@@ -2,6 +2,7 @@
 SIM_MODE ?= 0
 CURRENT_ACQUISITION ?= 0
 HW_SINGLE_MOTOR_TEST ?= 0
+COMMS_TEST ?= 0
 HW_TEST_MOTOR ?= 1
 HW_TEST_PWM_CAP ?= 5
 PYTHON ?= python
@@ -19,6 +20,14 @@ endif
 endif
 
 CONFIG := $(if $(filter 1,$(SIM_MODE)),SIM,HW)
+ifneq ($(filter $(COMMS_TEST),0 1),$(COMMS_TEST))
+$(error COMMS_TEST must be 0 or 1)
+endif
+ifeq ($(COMMS_TEST),1)
+ifneq ($(SIM_MODE)$(HW_SINGLE_MOTOR_TEST),00)
+$(error COMMS_TEST requires normal hardware mode)
+endif
+endif
 ifneq ($(filter $(HW_SINGLE_MOTOR_TEST),0 1),$(HW_SINGLE_MOTOR_TEST))
 $(error HW_SINGLE_MOTOR_TEST must be 0 or 1)
 endif
@@ -28,7 +37,7 @@ $(error HW_SINGLE_MOTOR_TEST requires SIM_MODE=0)
 endif
 endif
 # Explicitly isolate the experimental ADC option too.
-OUT := build/$(CONFIG)$(if $(filter 1,$(HW_SINGLE_MOTOR_TEST)),-single-$(HW_TEST_MOTOR),)$(if $(filter 1,$(CURRENT_ACQUISITION)),-current,)
+OUT := build/$(CONFIG)$(if $(filter 1,$(HW_SINGLE_MOTOR_TEST)),-single-$(HW_TEST_MOTOR),)$(if $(filter 1,$(CURRENT_ACQUISITION)),-current,)$(if $(filter 1,$(COMMS_TEST)),-comms,)
 ELF := $(OUT)/n-pulse.elf
 MAP := $(OUT)/n-pulse.map
 LIST := $(OUT)/n-pulse.list
@@ -48,7 +57,7 @@ INCLUDES := Core/Inc Drivers/STM32G4xx_HAL_Driver/Inc \
 CPPFLAGS += $(addprefix -I,$(INCLUDES)) -DDEBUG -DUSE_HAL_DRIVER -DSTM32G474xx \
  -DN_PULSE_ENABLE_CURRENT_ACQUISITION=$(CURRENT_ACQUISITION) \
  -DN_PULSE_HW_SINGLE_MOTOR_TEST=$(HW_SINGLE_MOTOR_TEST) -DN_PULSE_HW_TEST_MOTOR=$(HW_TEST_MOTOR) \
- -DN_PULSE_HW_TEST_PWM_CAP=$(HW_TEST_PWM_CAP)
+ -DN_PULSE_HW_TEST_PWM_CAP=$(HW_TEST_PWM_CAP) -DN_PULSE_COMMS_TEST=$(COMMS_TEST)
 ifeq ($(SIM_MODE),1)
 CPPFLAGS += -DMOTOR_BACKEND_SIM=1
 endif
@@ -87,6 +96,9 @@ CPP_SOURCES := fw/comm-stack/rx.cpp fw/comm-stack/tx.cpp \
  Middlewares/Third_Party/EmbeddedProto/src/MessageInterface.cpp \
  Middlewares/Third_Party/EmbeddedProto/src/ReadBufferSection.cpp
 ASM_SOURCES := Core/Startup/startup_stm32g474retx.s
+ifeq ($(COMMS_TEST),1)
+C_SOURCES += tests/comms/comms_trace.c
+endif
 OBJS := $(addprefix $(OUT)/obj/,$(C_SOURCES:.c=.o) $(CPP_SOURCES:.cpp=.o) $(ASM_SOURCES:.s=.o))
 DEPS := $(OBJS:.o=.d)
 
@@ -118,7 +130,7 @@ $(LIST): $(ELF)
 
 # The old flash.ps1 path remains HW-only. SIM never overwrites that ELF.
 # Experimental current acquisition never replaces the default artifacts.
-ifeq ($(CURRENT_ACQUISITION)$(HW_SINGLE_MOTOR_TEST),00)
+ifeq ($(CURRENT_ACQUISITION)$(HW_SINGLE_MOTOR_TEST)$(COMMS_TEST),000)
 publish: $(ELF) $(LIST)
 	$(PYTHON) tools/build_artifacts.py publish "$(CONFIG)" "$(OUT)"
 else
@@ -135,5 +147,6 @@ help:
 	@echo GNU Make: SIM_MODE=0 HW, SIM_MODE=1 SIM; default HW, current acquisition off.
 	@echo Targets: all, rebuild, clean. Objects are isolated under build/HW and build/SIM.
 	@echo Explicit commissioning: HW_SINGLE_MOTOR_TEST=1 HW_TEST_MOTOR=1 CURRENT_ACQUISITION=1, never published or production-flashable.
+	@echo Communication bench: COMMS_TEST=1, hardware UART4 with USART2 BLE diagnostics.
 
 -include $(DEPS)
