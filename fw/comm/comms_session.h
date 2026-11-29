@@ -23,7 +23,6 @@ void CommsSession_SetState(app_state_t state);
 app_state_t CommsSession_StateLocked(void);
 void CommsSession_StateLockedSet(app_state_t state);
 void CommsSession_Report(app_result_t result,uint32_t request_id,uint32_t detail);
-bool CommsSession_TakeLinkLoss(void);
 void CommsSession_GetStatus(lifecycle_status_t *out);
 /* Raw Status from a CRC-checked DATA frame, separate from its intent vector. */
 bool CommsSession_RecordPeerStatusLocked(const uint8_t *bytes,size_t length,uint8_t sequence,

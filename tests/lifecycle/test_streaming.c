@@ -4,18 +4,22 @@
 #include "intent_config.h"
 #include "motor_map.h"
 
-static unsigned interruptions;
-static unsigned safety_calls[MOTOR_STOP_CAUSE_COUNT];
-static uint32_t safety_masks[MOTOR_STOP_CAUSE_COUNT];
-void App_OnSafetyFault(motor_stop_cause_t cause,uint32_t mask) {
-    assert_stopped();
-    unsigned index=0; uint32_t bits=(uint32_t)cause;
-    while((bits>>=1U)!=0) ++index;
-    assert(index<MOTOR_STOP_CAUSE_COUNT); ++safety_calls[index]; safety_masks[index]|=mask;
-}
-void App_OnCommunicationInterrupted(void) { ++interruptions; }
+static const uint32_t safety_period_ms=20U;
+static uint32_t next_safety_ms;
 static void advance(unsigned ms) {
-    while(ms) { unsigned dt=ms>10 ? 10 : ms; step(dt,true); App_Task(); ms-=dt; }
+    while(ms) {
+        unsigned dt=ms>10U ? 10U : ms;
+        uint32_t until_safety=next_safety_ms-clock_ms;
+        if(dt>=until_safety) {
+            dt=until_safety;
+            clock_ms+=dt;
+            next_safety_ms+=safety_period_ms;
+            MotorSafety_Poll();
+            Motor_ServiceStop();
+            step(0,true);
+        } else step(dt,true);
+        ms-=dt;
+    }
 }
 static size_t make_data(uint8_t *f,unsigned action) {
     const size_t n=HANDSHAKE_STATUS_LEN+HANDSHAKE_DATA_LEN+5U;
@@ -40,8 +44,7 @@ static void work(void) {
     boot_to_handshake(); uint8_t h[9]; make_hello(h,1,4);
     inject(h,sizeof(h)); drain(); tx_all();
     assert(CommsSession_GetState()==APP_WORK);
-    interruptions=0;
-    memset(safety_calls,0,sizeof(safety_calls)); memset(safety_masks,0,sizeof(safety_masks));
+    next_safety_ms=clock_ms+safety_period_ms;
 }
 static void send_control(unsigned command) {
     lifecycle_control_t c={command,command,1}; uint8_t payload[32],frame[34];
@@ -105,27 +108,26 @@ static void reconnect_and_safety_tests(void) {
         if(cause==MOTOR_STOP_FORCE) force(MOTOR_INDEX,65000);
         else if(cause==MOTOR_STOP_DRIVER) { hardware_fault=true; MotorSafety_Poll(); }
         else MotorSafety_RequestStopCause(cause,MOTOR_INDEX);
-        assert_stopped(); App_Task(); assert(safety_calls[i]==1);
+        assert_stopped();
         assert(CommsSession_GetState()==APP_FAULT && MotorSafety_IsFaultActive());
-        App_Task(); assert(safety_calls[i]==1);
         for(unsigned cmd=1;cmd<=8;++cmd) send_control(cmd);
         inject(stop,sizeof(stop)); drain(); tx_all();
         make_hello(h,21,4); inject(h,sizeof(h)); drain(); tx_all();
         assert_stopped(); assert(CommsSession_GetState()==APP_FAULT);
         assert(MotorSafety_GetStopCauses()&(uint32_t)cause);
     }
-    puts("PASS every local safety cause stops all motors, dispatches its branch once and stays faulted despite remote commands or HELLO");
+    puts("PASS every local safety cause stops all motors and stays faulted despite remote commands or HELLO");
 
-    work(); MotorSafety_RequestStopCause(MOTOR_STOP_FORCE,MOTOR_INDEX); App_Task();
-    MotorSafety_RequestStopCause(MOTOR_STOP_FORCE,MOTOR_THUMB); App_Task();
-    assert(safety_calls[4]==2 && safety_masks[4]==((1U<<MOTOR_INDEX)|(1U<<MOTOR_THUMB)));
-    MotorSafety_RequestStopCause(MOTOR_STOP_DRIVER,MOTOR_RING); App_Task();
-    assert(safety_calls[5]==1 && safety_masks[5]==(1U<<MOTOR_RING)); assert_stopped();
-    puts("PASS additional affected motors and simultaneous causes retain separate safety branches");
+    work(); MotorSafety_RequestStopCause(MOTOR_STOP_FORCE,MOTOR_INDEX);
+    MotorSafety_RequestStopCause(MOTOR_STOP_FORCE,MOTOR_THUMB);
+    assert(MotorSafety_GetCauseMotorMask(MOTOR_STOP_FORCE)==((1U<<MOTOR_INDEX)|(1U<<MOTOR_THUMB)));
+    MotorSafety_RequestStopCause(MOTOR_STOP_DRIVER,MOTOR_RING);
+    assert(MotorSafety_GetCauseMotorMask(MOTOR_STOP_DRIVER)==(1U<<MOTOR_RING)); assert_stopped();
+    puts("PASS additional affected motors and simultaneous causes retain separate safety masks");
 
-    work(); advance(HANDSHAKE_HB_PERIOD_MS); force(MOTOR_INDEX,65000); App_Task();
+    work(); advance(HANDSHAKE_HB_PERIOD_MS); force(MOTOR_INDEX,65000);
     drain(); tx_all(); make_hello(h,24,4); inject(h,sizeof(h)); drain(); tx_all();
-    assert_stopped(); assert(CommsSession_GetState()==APP_FAULT && safety_calls[4]==1);
+    assert_stopped(); assert(CommsSession_GetState()==APP_FAULT && (MotorSafety_GetStopCauses()&MOTOR_STOP_FORCE));
     puts("PASS force fault during heartbeat reconnection takes priority and blocks handshake from restarting motors");
 }
 int main(void) {
@@ -148,19 +150,20 @@ int main(void) {
 
     work();
     for(unsigned i=0;i<40;++i) { send_action(ACTION_CLOSE_HAND); advance(40); }
-    assert(diagnostics().applied==1 && diagnostics().repeated==39 && interruptions==0);
+    assert(diagnostics().applied==1 && diagnostics().repeated==39 && diagnostics().link_timeouts==0);
     assert(CommsSession_GetState()==APP_WORK);
     /* Last valid packet was 40 ms ago. */
-    advance(HANDSHAKE_HB_PERIOD_MS-41); assert(interruptions==0);
-    advance(1); assert(interruptions==1 && CommsSession_GetState()==APP_INIT_HANDSHAKE);
+    advance(HANDSHAKE_HB_PERIOD_MS-41); assert(diagnostics().link_timeouts==0);
+    advance(1); assert(diagnostics().link_timeouts==1 && CommsSession_GetState()==APP_INIT_HANDSHAKE);
     assert(!(MotorSafety_GetStopCauses()&MOTOR_STOP_LINK));
     float held_target=target(); send_action(ACTION_OPEN_HAND); assert(target()==held_target);
-    advance(200); assert(interruptions==1);
-    puts("PASS repeated intents keep heartbeat alive; configured silence deadline restarts handshake and calls notification once; no late intent execution");
+    advance(200); assert(diagnostics().link_timeouts==1);
+    puts("PASS repeated intents keep heartbeat alive; configured silence deadline restarts handshake and records one timeout; no late intent execution");
 
     work(); send_action(ACTION_CLOSE_HAND); advance(25); send_action(ACTION_OPEN_HAND);
-    advance(75); assert(CommsSession_GetState()==APP_WORK && interruptions==0);
-    advance(25); assert(interruptions==1); /* Dropped action refreshed RX activity. */
+    advance(75); assert(CommsSession_GetState()==APP_WORK && diagnostics().link_timeouts==0);
+    advance(25); assert(diagnostics().link_timeouts==0); /* Deadline between safety polls. */
+    advance(15); assert(diagnostics().link_timeouts==1); /* Dropped action refreshed RX activity. */
     puts("PASS protection-period discarded intents refresh heartbeat without extending the action guard");
 
     work(); send_action(ACTION_CLOSE_HAND); advance(20);
@@ -174,11 +177,11 @@ int main(void) {
     inject(f+4,n-4); drain(); tx_all(); assert(diagnostics().applied==1);
     advance(50); n=make_data(f,ACTION_PINCH); f[n-1]^=1;
     inject(f,n); drain(); tx_all(); assert(diagnostics().applied==1);
-    advance(50); assert(interruptions==1);
+    advance(50); assert(diagnostics().link_timeouts==1);
     puts("PASS fragmented DATA accepted only after full CRC; corrupt CRC cannot update target or heartbeat");
 
     work(); n=make_data(f,ACTION_COUNT); inject(f,n); drain(); tx_all();
-    assert(diagnostics().applied==0); advance(HANDSHAKE_HB_PERIOD_MS); assert(interruptions==1);
+    assert(diagnostics().applied==0); advance(HANDSHAKE_HB_PERIOD_MS); assert(diagnostics().link_timeouts==1);
     work(); n=make_data(f,ACTION_CLOSE_HAND); f[2]--;
     inject(f,n); drain(); tx_all(); assert(diagnostics().applied==0);
     puts("PASS unknown protobuf action and wrong DATA length rejected");
@@ -201,7 +204,7 @@ int main(void) {
 
     work(); send_action(ACTION_CLOSE_HAND); advance(50);
     n=make_data(f,ACTION_OPEN_HAND); inject(f,n);
-    Motor_StopAll(); drain(); tx_all(); App_Task();
+    Motor_StopAll(); drain(); tx_all();
     assert(CommsSession_GetState()==APP_FAULT && !Motor_IsEnabled(MOTOR_INDEX));
     assert(diagnostics().applied==1);
     puts("PASS RTOS safety stop invalidates already-received intents and leaves work via unexpected-exit state");

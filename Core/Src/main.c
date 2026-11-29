@@ -22,6 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "fatal_stop.h"
+#include "app.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "timers.h"
@@ -156,8 +157,6 @@ static void SafetyTask(void *argument);
 static void TelemetryTask(void *argument);
 static void CreateTasks(void);
 static void StartScheduler(void);
-void App_Init(void);
-void App_Task(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -2547,7 +2546,7 @@ static void ControlTask(void *argument)
 
   while (1)
   {
-    App_Task();
+    reset_motor();
     Motor_Update(); /* Real elapsed HAL time; excessive delays latch a stop. */
     vTaskDelayUntil(&last_wake, period);
   }

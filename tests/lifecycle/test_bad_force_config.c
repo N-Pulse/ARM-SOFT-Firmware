@@ -2,7 +2,7 @@
 #include "test_handshake.c"
 int main(void) {
     fixture(); setup=true; App_Init(); setup=false;
-    for(unsigned i=0;i<5;++i) { step(10,true); App_Task(); }
+    for(unsigned i=0;i<5;++i) { step(10,true); reset_motor(); }
     assert(!MotorSafety_CanArmLocked());
     assert(MotorSafety_GetStopCauses()&MOTOR_STOP_INIT);
     assert_stopped();

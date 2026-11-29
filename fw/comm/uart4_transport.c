@@ -5,6 +5,10 @@
 #include "motor_safety.h"
 #include "comms_session.h"
 #include "haptics_uart2.h"
+#include "comms_trace.h"
+#if N_PULSE_COMMS_TEST
+#include "handshake_protocol.h"
+#endif
 /* SIM and host fixtures do not link the physical USART2 adapter. */
 __attribute__((weak)) bool HapticsUART2_RxComplete(UART_HandleTypeDef *uart) { (void)uart; return false; }
 __attribute__((weak)) bool HapticsUART2_Error(UART_HandleTypeDef *uart) { (void)uart; return false; }
@@ -277,6 +281,14 @@ bool UART4Transport_TxOnce(TickType_t wait)
             bool complete = tx_completed;
             if (complete) {
                 tx_active = false; ++diag.tx_complete;
+#if N_PULSE_COMMS_TEST
+                if(transmitting.handshake_reply ||
+                   (transmitting.length==HANDSHAKE_SYNC_SIZE && transmitting.bytes[0]==HANDSHAKE_SYNC))
+                    CommsTrace_Record((comms_trace_event_t){
+                        .kind=transmitting.handshake_reply ? COMMS_TRACE_REPLY_TX : COMMS_TRACE_SYNC_TX,
+                        .ms=HAL_GetTick()
+                    },transmitting.bytes,transmitting.length);
+#endif
                 if(transmitting.handshake_reply)
                     CommsSession_HandshakeReplySentLocked(transmitting.epoch,
                         transmitting.handshake_generation, HAL_GetTick(),transmitting.handshake_matches);

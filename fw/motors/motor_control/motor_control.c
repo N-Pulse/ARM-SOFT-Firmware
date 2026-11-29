@@ -159,9 +159,7 @@ void Motor_Update(void)
             MotorSafety_RequestStopCauseLocked(MOTOR_STOP_CONTROL_DELAY, MOTOR_COUNT);
     }
     Motor_Unlock(key);
-    MotorSafety_Poll();
-    /* Safety_Poll validates all enabled inputs before any output. A constant
-     * newly received position is valid; stall detection belongs to the guard. */
+    /* SafetyTask owns periodic polling. Output commits recheck the interlock. */
     if (MotorSafety_IsFaultActive()) {
         Motor_ServiceStop();
         return;

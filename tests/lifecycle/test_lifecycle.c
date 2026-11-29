@@ -31,14 +31,14 @@ static void tick(bool follow) {
         motor_state_t m; Motor_GetSnapshot((motor_id_t)i,&m); positions[i]=m.target_position;
     }
     if(force_stream) force(MOTOR_INDEX,100);
-    step(10,true); App_Task(); MotorSafety_Poll(); Motor_ServiceStop();
+    step(10,true); reset_motor(); MotorSafety_Poll(); Motor_ServiceStop();
 }
 static void ticks(unsigned n,bool follow) { for(unsigned i=0;i<n;++i) tick(follow); }
 static void boot(void) {
     fixture(); calibration_fail=force_stream=false; host_request=0;
     setup=true; App_Init(); setup=false; Comms_TaskCreate();
     assert(UART4Transport_StartRx((void *)2));
-    step(10,true); App_Task();
+    step(10,true); reset_motor();
     assert(CommsSession_GetState()==APP_INIT_HANDSHAKE); assert_stopped();
 }
 static void ready(void) {

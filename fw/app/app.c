@@ -3,12 +3,14 @@
 #include "comm.h"
 #include "motor_estimation.h"
 #include "boot_homing.h"
+#include "battery.h"
 #include "hw_test_config.h"
 #include "force_sensor.h"
 #include "haptics.h"
 #include "status_leds.h"
+#include "comms_trace.h"
 
-#if !defined(MOTOR_BACKEND_SIM) && !N_PULSE_HW_SINGLE_MOTOR_TEST
+#if !defined(MOTOR_BACKEND_SIM) && !N_PULSE_HW_SINGLE_MOTOR_TEST && !N_PULSE_COMMS_TEST
 #include "comms_session.h"
 #include "motor_map.h"
 #include "motor_safety.h"
@@ -18,8 +20,6 @@
 
 /* Boot homing owns encoder zero offsets. Reconnection retains them. */
 static bool calibrated, settle_started;
-static uint32_t handled_fault_masks[MOTOR_STOP_CAUSE_COUNT];
-static uint32_t battery_warning_revision;
 static uint32_t init_ms, motion_ms, settle_ms;
 static void transition(app_state_t expected, app_state_t next) {
     uint32_t k=Motor_Lock();
@@ -69,32 +69,6 @@ static bool set_default(app_state_t expected) {
 }
 
 #endif
-__attribute__((weak)) void App_OnCommunicationInterrupted(void) { }
-__attribute__((weak)) void App_OnBatteryWarning(bool active,const battery_snapshot_t *snapshot) {
-    (void)active; (void)snapshot; /* Indication/telemetry policy to be assigned. */
-}
-
-__attribute__((weak)) void App_OnSafetyFault(motor_stop_cause_t cause,uint32_t motor_mask) {
-    (void)motor_mask;
-    /* Every branch is entered AFTER the common all-motor stop. Follow-up
-     * handling remains deliberately undefined; none automatically recovers. */
-    switch(cause) {
-    case MOTOR_STOP_GUARD: break;         /* Stall / mechanical obstruction. */
-    case MOTOR_STOP_FORCE: break;         /* Force hard limit. */
-    case MOTOR_STOP_DRIVER: break;        /* DRV8848 physical fault. */
-    case MOTOR_STOP_FEEDBACK: break;      /* Missing/invalid sensor feedback. */
-    case MOTOR_STOP_CONTROL_DELAY: break; /* Control loop timing fault. */
-    case MOTOR_STOP_PID: break;           /* Invalid control calculation. */
-    case MOTOR_STOP_INIT: break;          /* Initialization / homing failure. */
-    case MOTOR_STOP_LINK: break;          /* UART transport fault, not heartbeat. */
-    case MOTOR_STOP_MOTION_TIMEOUT: break;
-    case MOTOR_STOP_POSITION: break;      /* Grip exceeds configured closing travel. */
-    case MOTOR_STOP_BATTERY: break;       /* SOC countdown completed; restart required. */
-    case MOTOR_STOP_MANUAL: break;        /* Internal stop request only. */
-    default: break;
-    }
-}
-
 void App_Init(void) {
     /* Safe output/feedback/UART plumbing must exist before handshake or tasks. */
     Motor_InitAll();
@@ -102,12 +76,10 @@ void App_Init(void) {
     ForceSensor_Init();
     Haptics_Init();
     Battery_Init();
-    (void)BootHoming_RunOnce();
+    if(!N_PULSE_COMMS_TEST) (void)BootHoming_RunOnce();
     Comms_Init();
     StatusLeds_Init();
-#if !defined(MOTOR_BACKEND_SIM) && !N_PULSE_HW_SINGLE_MOTOR_TEST
-    for(unsigned i=0;i<MOTOR_STOP_CAUSE_COUNT;++i) handled_fault_masks[i]=0;
-    battery_warning_revision=0;
+#if !defined(MOTOR_BACKEND_SIM) && !N_PULSE_HW_SINGLE_MOTOR_TEST && !N_PULSE_COMMS_TEST
     calibrated=BootHoming_Done();
     CommsSession_SetState(APP_INIT_MODULES);
     settle_started=false;
@@ -116,37 +88,9 @@ void App_Init(void) {
         fault(APP_RESULT_INIT_FAILED,MOTOR_STOP_INIT);
 #endif
 }
-void App_Task(void) {
-#if N_PULSE_HW_SINGLE_MOTOR_TEST
-    /* Dedicated commissioning owns targets; never initialize/return all axes. */
-    return;
-#elif defined(MOTOR_BACKEND_SIM)
-    /* SIM v2 dispatches its own targets directly from SimSession. */
-    return;
-#else
-    battery_snapshot_t battery; Battery_GetSnapshot(&battery);
-    if(battery.warning_revision!=battery_warning_revision) {
-        battery_warning_revision=battery.warning_revision;
-        App_OnBatteryWarning(battery.low_warning,&battery);
-    }
-    if(CommsSession_TakeLinkLoss()) App_OnCommunicationInterrupted();
+void reset_motor(void) {
+#if !defined(MOTOR_BACKEND_SIM) && !N_PULSE_HW_SINGLE_MOTOR_TEST && !N_PULSE_COMMS_TEST
     app_state_t s=CommsSession_GetState();
-    if(MotorSafety_IsFaultActive()) {
-        CommsSession_SetState(APP_FAULT);
-        /* Immediate all-output inhibition is done by MotorSafety at detection;
-         * task context completes HAL cleanup and dispatches deferred branches. */
-        Motor_ServiceStop();
-        uint32_t causes=MotorSafety_GetStopCauses();
-        for(unsigned i=0;i<MOTOR_STOP_CAUSE_COUNT;++i) {
-            motor_stop_cause_t cause=(motor_stop_cause_t)(1U<<i);
-            if(!(causes&(uint32_t)cause)) continue;
-            uint32_t mask=MotorSafety_GetCauseMotorMask(cause);
-            uint32_t newly_affected=mask&~handled_fault_masks[i];
-            handled_fault_masks[i]|=mask;
-            if(newly_affected) App_OnSafetyFault(cause,newly_affected);
-        }
-        return;
-    }
     if(s==APP_INIT_MODULES) {
         if(!calibrated) {
             fault(APP_RESULT_INIT_FAILED,MOTOR_STOP_INIT); return;

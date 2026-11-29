@@ -5,9 +5,10 @@
 #include "hw_test_config.h"
 #include "handshake_config.h"
 #include "intent_config.h"
+#include "comms_trace.h"
 #include <string.h>
 
-static bool enabled, session, lost, link_loss_pending, have_intent;
+static bool enabled, session, lost, have_intent;
 static uint32_t fresh_ms, peer_id, intent_started_ms, handshake_generation;
 static intent_id_t current_intent;
 static lifecycle_status_t status;
@@ -34,7 +35,7 @@ app_state_t CommsSession_GetState(void) {
 }
 void CommsSession_Init(bool hw) {
     uint32_t k=Motor_Lock(); enabled=hw;
-    session=lost=link_loss_pending=have_intent=false;
+    session=lost=have_intent=false;
     fresh_ms=peer_id=intent_started_ms=handshake_generation=0;
     current_intent=ACTION_UNKNOWN;
     memset(&diag,0,sizeof(diag)); memset(&status,0,sizeof(status));
@@ -103,12 +104,13 @@ void CommsSession_PollLocked(uint32_t now) {
          * establish the new session or execute after its HELLO. */
         session=false; ++handshake_generation;
         CommsSession_StateLockedSet(APP_INIT_HANDSHAKE);
-        link_loss_pending=true;
+#if N_PULSE_COMMS_TEST
+        CommsTrace_Record((comms_trace_event_t){
+            .kind=COMMS_TRACE_LINK_TIMEOUT,.ms=now,
+            .link={now-fresh_ms,heartbeat_ms(),handshake_generation}
+        },NULL,0);
+#endif
     }
-}
-bool CommsSession_TakeLinkLoss(void) {
-    uint32_t k=Motor_Lock(); bool pending=link_loss_pending;
-    link_loss_pending=false; Motor_Unlock(k); return pending;
 }
 void CommsSession_TransportErrorLocked(void) {
     ++diag.transport_errors;
@@ -157,7 +159,7 @@ bool CommsSession_OnMessage(const rx_result_t *msg,uint32_t ms,uint32_t epoch,bo
             ++diag.guard_dropped; ++diag.discarded;
         } else {
             intent_t intent={id,epoch};
-            if(!IntentRouter_Handle(&intent)) {
+            if(!N_PULSE_COMMS_TEST && !IntentRouter_Handle(&intent)) {
                 ++diag.rejected; Motor_Unlock(k); return false;
             }
             have_intent=true; current_intent=id; intent_started_ms=HAL_GetTick();

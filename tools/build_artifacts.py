@@ -35,7 +35,8 @@ def main():
         flags = (directory / "compile.flags").read_bytes()
         sim_defined = b"-DMOTOR_BACKEND_SIM=1" in flags
         if (sim_defined != (config == "SIM") or b"-DN_PULSE_ENABLE_CURRENT_ACQUISITION=0" not in flags
-                or b"-DN_PULSE_HW_SINGLE_MOTOR_TEST=0" not in flags):
+                or b"-DN_PULSE_HW_SINGLE_MOTOR_TEST=0" not in flags
+                or b"-DN_PULSE_COMMS_TEST=1" in flags):
             raise ValueError("Refusing inconsistent/default-ADC build publication")
         manifest = {"schema": 1, "mode": config,
                     "elf_sha256": hashlib.sha256((directory / "n-pulse.elf").read_bytes()).hexdigest(),
@@ -49,7 +50,7 @@ def main():
     elif action == "clean":
         path = build_path(args[0])
         if path.parent != ROOT / "build" or path.name not in (
-                "HW", "SIM", "HW-current", "SIM-current"):
+                "HW", "SIM", "HW-current", "SIM-current", "HW-comms", "HW-current-comms"):
             raise ValueError(f"Refusing unknown build configuration: {path}")
         # Never touch old Debug objects, tracked .su files, or sources.
         # Remove only generated artifacts in the selected configuration.

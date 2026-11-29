@@ -38,7 +38,7 @@ static void input_case(void) {
     ++clock_ms; assert(Battery_PublishStateOfCharge(19.9f,clock_ms));
     assert(snapshot().low_warning && snapshot().warning_revision==1);
     uint32_t epoch_before=epoch();
-    App_Task(); assert(!MotorSafety_IsFaultActive() && epoch()==epoch_before);
+    assert(!MotorSafety_IsFaultActive() && epoch()==epoch_before);
     clock_ms+=BATTERY_SOC_SAMPLE_TIMEOUT_MS+1;
     assert(!snapshot().soc_valid && snapshot().state==BATTERY_STALE && snapshot().low_warning);
     ++clock_ms; assert(!Battery_PublishStateOfCharge(NAN,clock_ms));
@@ -67,7 +67,7 @@ static void countdown_case(bool wrap,bool accepted) {
     clock_ms=origin+29999U; Battery_Service();
     assert(snapshot().shutdown_state==BATTERY_SHUTDOWN_COUNTDOWN && !MotorSafety_IsFaultActive());
     assert(!snapshot().soc_valid && power_requests==0); /* Stale cannot cancel. */
-    clock_ms=origin+30000U; Battery_Service(); App_Task();
+    clock_ms=origin+30000U; Battery_Service();
     assert(snapshot().shutdown_state==BATTERY_SHUTDOWN_STOPPED && !snapshot().fast_warning);
     assert(MotorSafety_GetStopCauses()&MOTOR_STOP_BATTERY);
     assert(CommsSession_GetState()==APP_FAULT && power_requests==1);

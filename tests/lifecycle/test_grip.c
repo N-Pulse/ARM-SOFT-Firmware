@@ -18,7 +18,7 @@ static void work(void) {
 static void tick(unsigned n,uint32_t moving) {
     for(unsigned j=0;j<n;++j) {
         for(unsigned i=0;i<MOTOR_COUNT;++i) if(moving&(1U<<i)) raw[i]+=MOTOR_GUARD_EPS_COUNTS;
-        step(10,true); MotorGuard_Poll(); App_Task();
+        step(10,true); MotorGuard_Poll();
         if(j%4==0) action(current_action); /* Fixed-rate repeated classification. */
     }
 }

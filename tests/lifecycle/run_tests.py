@@ -13,6 +13,7 @@ def main():
     modes={
         '--commissioning':('commissioning','test_commission_app.c'),
         '--handshake':('handshake','test_handshake.c'),
+        '--comms-trace':('comms-trace','../comms/test_comms_trace.c'),
         '--haptics':('haptics','test_haptics.c'),
         '--grip':('grip','test_grip.c'),
         '--leds':('leds','test_status_leds.c'),
@@ -41,6 +42,9 @@ def main():
     sources += [comm/(s+'.c') for s in ('comm','comms_parser','data_protocol','handshake_protocol','haptics','comms_session','uart4_transport','board_uart_compat','lifecycle_protocol')]
     if not commissioning:
         flags+=['-DHANDSHAKE_STATUS_LEN=2','-DHANDSHAKE_DATA_LEN=6']
+    if mode=='--comms-trace':
+        flags+=['-DN_PULSE_COMMS_TEST=1']
+        sources += [ROOT/'tests/comms/comms_trace.c']
     sources += [ROOT/'fw/app/app.c',ROOT/'fw/app/intent_router.c',ROOT/'fw/motors/motor_map/motor_map.c',ROOT/'tests/lifecycle'/test]
     if mode=='--boot-safety': sources += [ROOT/'fw/app/boot_homing.c']
     sources += [ROOT/'fw/bsp/force_sensor/force_sensor.c',ROOT/'fw/bsp/battery/battery.c',ROOT/'fw/bsp/status_leds/status_leds.c',ROOT/'fw/bsp/status_leds/status_leds_codec.c']

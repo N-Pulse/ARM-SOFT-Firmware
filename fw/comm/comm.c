@@ -13,6 +13,7 @@
 #include "handshake_config.h"
 #include "handshake_protocol.h"
 #include "data_protocol.h"
+#include "comms_trace.h"
 #ifndef MOTOR_BACKEND_SIM
 #include "rx.h"
 #include "tx.h"
@@ -108,18 +109,40 @@ void Comms_Init(void)
 }
 
 #ifndef MOTOR_BACKEND_SIM
+#if N_PULSE_COMMS_TEST
+static void trace_data(const uint8_t *wire,size_t length,uint32_t ms,
+                       const rx_result_t *result,bool status_saved,bool accepted)
+{
+    CommsTrace_Record((comms_trace_event_t){
+        .kind=COMMS_TRACE_DATA_RX,.ms=ms,
+        .data={result->type,result->type==RX_TYPE_ACTION ? result->data.action_id : 0U,
+               status_saved,accepted}
+    },wire,length);
+}
+#endif
+
 static bool frame_received(const uint8_t *bytes, size_t length, uint32_t ms,
                            uint32_t epoch, void *context)
 {
     (void)context;
     bool data_packet=length && bytes[0]==DATA_PACKET_TYPE;
+#if N_PULSE_COMMS_TEST
+    const uint8_t *wire=bytes;
+    size_t wire_length=length;
+    bool status_saved=false;
+    bool accepted=false;
+#endif
     if(data_packet) {
         const uint8_t *data; size_t data_length;
         if(!Data_Decode(bytes,length,&data,&data_length)) return false;
         uint32_t key=Motor_Lock();
-        if(UART4Transport_RxGenerationMatches(current_generation))
+        if(UART4Transport_RxGenerationMatches(current_generation)) {
+#if N_PULSE_COMMS_TEST
+            status_saved=
+#endif
             CommsSession_RecordPeerStatusLocked(bytes+3U,HANDSHAKE_STATUS_LEN,bytes[1],ms,
                 epoch,current_handshake_generation);
+        }
         Motor_Unlock(key);
         bytes=data; length=data_length;
     }
@@ -133,6 +156,11 @@ static bool frame_received(const uint8_t *bytes, size_t length, uint32_t ms,
             (CommsSession_StateLocked()!=APP_INIT_HANDSHAKE || sync_sent) &&
             (uint32_t)(HAL_GetTick()-ms)<=COMMS_FRAME_TIMEOUT_MS;
         Motor_Unlock(key);
+#if N_PULSE_COMMS_TEST
+        CommsTrace_Record((comms_trace_event_t){
+            .kind=COMMS_TRACE_HELLO_RX,.ms=ms,.hello={allowed,matches}
+        },bytes,length);
+#endif
         if(allowed) {
             key=Motor_Lock(); CommsSession_RecordActivityLocked(ms,epoch); Motor_Unlock(key);
         }
@@ -151,7 +179,12 @@ static bool frame_received(const uint8_t *bytes, size_t length, uint32_t ms,
     if(!data_packet) return true;
 #endif
     rx_result_t result = HandleDeviceMessage(bytes, length);
-    if(data_packet && result.type!=RX_TYPE_ACTION) return true;
+    if(data_packet && result.type!=RX_TYPE_ACTION) {
+#if N_PULSE_COMMS_TEST
+        trace_data(wire,wire_length,ms,&result,status_saved,false);
+#endif
+        return true;
+    }
     /* Remote safety/control commands are not part of the hardware protocol. */
     if(result.type==RX_TYPE_STOP || result.type==RX_TYPE_CONTROL) return true;
     if(result.type==RX_TYPE_COMMISSION) {
@@ -174,9 +207,16 @@ static bool frame_received(const uint8_t *bytes, size_t length, uint32_t ms,
     bool started = false;
     uint32_t key = Motor_Lock();
     if (UART4Transport_RxGenerationMatches(current_generation) &&
-        current_handshake_generation==CommsSession_HandshakeGenerationLocked())
+        current_handshake_generation==CommsSession_HandshakeGenerationLocked()) {
+#if N_PULSE_COMMS_TEST
+        accepted=
+#endif
         CommsSession_OnMessage(&result, ms, epoch, &started);
+    }
     Motor_Unlock(key);
+#if N_PULSE_COMMS_TEST
+    if(data_packet) trace_data(wire,wire_length,ms,&result,status_saved,accepted);
+#endif
     if (started) {
         if(N_PULSE_HW_SINGLE_MOTOR_TEST) SendHelloMessage();
     } /* Complete framed message; zero-wait offer. */
@@ -203,6 +243,9 @@ void Comms_ProcessRxOnce(TickType_t wait)
 #ifndef MOTOR_BACKEND_SIM
     service_lifecycle(); /* New-session SYNC precedes any newly received HELLO. */
 #endif
+#if N_PULSE_COMMS_TEST
+    const comms_trace_event_t before={.parser={parser.invalid_lengths,parser.invalid_frames,parser.timeouts}};
+#endif
     uart4_rx_event_t event;
     for (unsigned n = 0U; n < COMMS_RX_CAPACITY && UART4Transport_PopRx(&event); ++n) {
 #ifdef MOTOR_BACKEND_SIM
@@ -222,6 +265,14 @@ void Comms_ProcessRxOnce(TickType_t wait)
     SimSession_Service();
 #else
     CommsParser_Poll(&parser, HAL_GetTick());
+#if N_PULSE_COMMS_TEST
+    if(before.parser.lengths!=parser.invalid_lengths || before.parser.frames!=parser.invalid_frames ||
+       before.parser.timeouts!=parser.timeouts)
+        CommsTrace_Record((comms_trace_event_t){
+            .kind=COMMS_TRACE_PARSER,.ms=HAL_GetTick(),
+            .parser={parser.invalid_lengths,parser.invalid_frames,parser.timeouts}
+        },NULL,0);
+#endif
     service_lifecycle();
 #endif
 }

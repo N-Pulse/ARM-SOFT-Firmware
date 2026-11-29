@@ -36,7 +36,7 @@ static void boot_to_handshake(void) {
     drain(); assert(queue_count==0); /* No SYNC during initialization. */
     uint8_t f[9]; make_hello(f,4,4); inject(f,sizeof(f)); drain();
     assert(queue_count==0 && !CommsSession_HasSession()); /* Early HELLO ignored. */
-    for(unsigned n=0;n<40;++n) { App_Task(); step(10,true); }
+    for(unsigned n=0;n<40;++n) { reset_motor(); step(10,true); }
     assert(CommsSession_GetState()==APP_INIT_HANDSHAKE);
     assert(calibration_writes==0); /* Retain boot homing zero offsets. */
     drain(); assert(queue_count==1); tx_all();
@@ -49,13 +49,13 @@ static void reply_case(unsigned mismatch) {
     inject(f,4); drain(); assert(!CommsSession_HasSession());
     inject(f+4,5); drain();
     assert(queue_count==1 && !CommsSession_HasSession());
-    App_Task(); assert(CommsSession_GetState()==APP_INIT_HANDSHAKE);
+    reset_motor(); assert(CommsSession_GetState()==APP_INIT_HANDSHAKE);
     tx_all(); assert(CommsSession_HasSession());
     assert(wire_size==9 && wire[0]==(mismatch<4 ? 3 : 2) && wire[1]==0xa7 && wire[2]==6);
     assert(wire[3]==HANDSHAKE_PROTO_VER && wire[4]==HANDSHAKE_STATUS_LEN &&
            wire[5]==HANDSHAKE_DATA_LEN && wire[6]==HANDSHAKE_HB_PERIOD_MS);
     assert(((uint16_t)wire[7]|((uint16_t)wire[8]<<8))==Handshake_Crc16(wire,7));
-    App_Task(); assert(CommsSession_GetState()==APP_WORK);
+    reset_motor(); assert(CommsSession_GetState()==APP_WORK);
     inject(close_hand,sizeof(close_hand)); drain();
     lifecycle_status_t s; CommsSession_GetStatus(&s); assert(s.queue_depth==0 && s.action_sequence==0);
 }
@@ -66,7 +66,7 @@ int handshake_regression_suite(void) {
     puts("PASS matching ACK and each of four NACK mismatches; local fields, echoed sequence, LE CRC, work only after TX completion");
     boot_to_handshake();
     for(unsigned n=0;n<1200;++n) {
-        step(10,true); App_Task(); drain(); tx_all();
+        step(10,true); reset_motor(); drain(); tx_all();
         assert(!CommsSession_HasSession() && !MotorSafety_IsFaultActive());
         assert(CommsSession_GetState()==APP_INIT_HANDSHAKE);
     }
@@ -85,7 +85,7 @@ int handshake_regression_suite(void) {
     boot_to_handshake(); make_hello(f,10,4); inject(f,sizeof(f)); drain();
     tx_auto_complete=false; tx_all();
     assert(!CommsSession_HasSession() && MotorSafety_IsFaultActive());
-    App_Task(); assert(CommsSession_GetState()==APP_FAULT);
+    reset_motor(); assert(CommsSession_GetState()==APP_FAULT);
     puts("PASS TX timeout cannot complete handshake or enter work");
     boot_to_handshake(); make_hello(f,11,4); inject(f,sizeof(f)); drain();
     Motor_StopAll(); tx_all(); assert(!CommsSession_HasSession());
@@ -96,7 +96,7 @@ int handshake_regression_suite(void) {
     tx_all(); assert(!CommsSession_HasSession());
     drain(); tx_all(); assert(CommsSession_HasSession());
     puts("PASS full TX queue retries stored reply without completing prematurely");
-    App_Task(); assert(CommsSession_GetState()==APP_WORK);
+    reset_motor(); assert(CommsSession_GetState()==APP_WORK);
     make_hello(f,0xff,4); inject(f,sizeof(f)); drain();
     bool duplicate_reply=false; current_task=1;
     while(queue_count) {
@@ -107,7 +107,7 @@ int handshake_regression_suite(void) {
     assert(duplicate_reply && CommsSession_GetState()==APP_WORK);
     fixture(); setup=true; home_ok=false; App_Init(); setup=false;
     Comms_TaskCreate(); assert(UART4Transport_StartRx((void *)2));
-    step(10,true); App_Task(); drain(); assert(queue_count==0 && MotorSafety_IsFaultActive());
+    step(10,true); reset_motor(); drain(); assert(queue_count==0 && MotorSafety_IsFaultActive());
     puts("PASS failed boot homing blocks SYNC and work");
     return 0;
 }

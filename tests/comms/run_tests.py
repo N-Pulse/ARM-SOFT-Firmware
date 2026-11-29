@@ -17,6 +17,7 @@ def main():
                     '-o',str(out/'haptics-uart2')],cwd=ROOT,check=True)
     subprocess.run([str(out/'haptics-uart2')],cwd=ROOT,check=True)
     for args in (("tests/lifecycle/run_tests.py","--handshake","--sanitize"),
+                 ("tests/lifecycle/run_tests.py","--comms-trace","--sanitize"),
                  ("tests/lifecycle/run_tests.py","--sanitize"),
                  ("tests/lifecycle/test_host_codec.py",),
                  ("tests/lifecycle/test_decoding_client.py",)):
