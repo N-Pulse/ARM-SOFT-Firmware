@@ -676,281 +676,375 @@ ARM-SOFT-Firmware/
 </details>
 
 
-# Simulation 2026: STM32 firmware, ROS 2 and Gazebo
+# Simulation 2026: native C firmware, ROS 2 and Gazebo
 
-This branch groups the firmware, the adapted serial bridge and the virtual prosthesis sources for board-to-simulation testing.
+This guide describes the current whole-hand **closed-loop simulation** on branch **`integration/sim-new`**. It replaces the older board/serial-bridge procedure for this native simulation path.
 
 ## What runs where
 
-- **STM32 board:** executes the firmware and produces motor targets.
-- **Ubuntu computer or VM:** runs `sim_bridge_v2.py`, ROS 2 Jazzy and Gazebo.
-- **Bridge:** sends movement requests to the board and translates returned motor targets into joint trajectory commands for Gazebo.
-- **Simulation:** supplies the meshes, robot joints, controllers and Gazebo launch configuration.
+- **Ubuntu computer or VM:** runs Gazebo, ROS 2 Jazzy and the native C firmware control logic. No physical prosthesis board is required.
+- **Native firmware:** C control code compiled for the computer, with a simulated hardware boundary. It defines motor targets, runs the PID and retains firmware fault checks; it is not a full STM32/electronics emulator.
+- **ROS controller (`LockstepHandController`):** passes measured Gazebo positions to C and converts signed motor commands (%) into joint torques. C control runs every 10 simulated milliseconds.
+- **Manual console or external ROS client:** supplies movement requests. It does not calculate the PID output or provide joint feedback.
 
-The real-board test has been reported working by the development team after excluding the physical L298N movement call from simulation builds. This is a functional integration result, not a quantitative validation of force, torque or timing fidelity.
+```text
+Movement request → C target → C PID → motor command (%) → joint torques → Gazebo
+                                ↑                                       |
+                                └──── measured motor coordinates ───────┘
+```
+
+The old Python control bridge is not used. The ROS/Gazebo bridge still carries auxiliary topics such as clock/sensors. Both manual commands and automatic tests use the same C PID closed loop.
 
 ## Requirements
 
-- Ubuntu with ROS 2 Jazzy and a compatible Gazebo installation.
-- Simulation dependencies declared in `simulation/ros2_ws/src/prosthesis_description/package.xml`.
-- `colcon`, initialized `rosdep`, Python 3 and PySerial.
-- GNU Arm Embedded compiler and `objcopy`, Make and ST-Link tools.
-- The reference board is a Nucleo STM32G474RE with STLINK-V3 and a data-capable USB cable.
+- **Ubuntu 24.04**, **ROS 2 Jazzy**, **Gazebo Harmonic**.
+- Native C/C++ compiler, CMake, Python 3, colcon and rosdep.
+- ROS dependencies declared in both `npulse_sim_control/package.xml` and `prosthesis_description/package.xml` under `simulation/ros2_ws/src/`.
+- Matplotlib for plots; VS Code is optional for editing.
+- GitHub access to this repository.
 
-The reference environment used Ubuntu 24.04 ARM64 in UTM on macOS. Other environments must be verified separately. ROS 2, Gazebo and the toolchains are installed dependencies, not bundled software.
+Reference environment: Ubuntu 24.04 ARM64 inside UTM on macOS. Run all commands **inside Ubuntu**, not on the Mac. Other environments have not been validated here.
 
-## Repository and paths
+**Not required for this native path:** STM32 board, ST-Link, flashing, ARM cross-compiler, PySerial or a USB/UART connection. Do not follow the old board-flashing instructions for this guide.
 
-After the branch is published:
+## Software setup — first use
 
-```bash
-git clone --branch simulation-2026 https://github.com/N-Pulse/ARM-SOFT-Firmware.git
-cd ARM-SOFT-Firmware
-```
+### 1. Install ROS 2 and build tools
 
-For an existing checkout, preserve any local changes before switching branches. Do not clone into an existing project directory.
+On a new Ubuntu installation, first follow the [official ROS 2 Jazzy Ubuntu installation](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html), including configuring the ROS apt repository and installing `ros-jazzy-desktop`. Keep this project's Jazzy/Harmonic versions; do not substitute another ROS distribution.
 
-```text
-Core/, Drivers/, fw/                         Firmware
-Debug/                                      Firmware build configuration
-tools/ros2_bridge/sim_bridge_v2.py            Bridge used for the validated test
-simulation/ros2_ws/src/prosthesis_description/
-    meshes/                                 3D geometry
-    model/                                  Robot and joint descriptions
-    config/                                 Controllers and ROS configuration
-    launch/                                 Launch files
-    worlds/                                 Simulation worlds
-simulation/LICENSE/                         Original simulation licenses
-```
-
-In **each terminal**, set `NPULSE_REPO` to the absolute path of your checkout. Example only:
+Once the ROS apt repository is configured:
 
 ```bash
-export NPULSE_REPO="$HOME/ARM-SOFT-Firmware"
+sudo apt update
+sudo apt install -y \
+  git build-essential cmake \
+  python3-colcon-common-extensions python3-rosdep python3-matplotlib \
+  ros-jazzy-desktop ros-jazzy-ros-gz \
+  ros-jazzy-gz-ros2-control ros-jazzy-ros2-controllers
 ```
 
-Change this value if you cloned elsewhere. The commands below do not depend on a particular username. Preserve the original simulation licenses and attribution.
+Jazzy and Harmonic are a supported pairing; see the [official ROS/Gazebo installation guide](https://gazebosim.org/docs/harmonic/ros_installation/).
 
-## 1. Connect the board
-
-1. Connect the board through its ST-LINK USB connector.
-2. If using UTM, attach STMicroelectronics / STLINK-V3 to the Ubuntu guest through UTM's USB menu.
-3. In Ubuntu, check:
+If rosdep has **never** been initialized on this Ubuntu machine:
 
 ```bash
-st-info --probe
-ls /dev/ttyACM*
+sudo rosdep init
 ```
 
-Expect one programmer and a serial port such as `/dev/ttyACM0`. Substitute your actual port in the bridge command. ST-Link programs the board; the serial port carries bridge traffic.
+Skip that command if rosdep is already initialized. Project dependencies are installed in step 3 below.
 
-If serial access is denied:
+On a new Ubuntu VM, first follow the official [ROS 2 Jazzy Ubuntu installation instructions](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html), including repository setup. Then install the simulation/build packages:
 
 ```bash
-sudo usermod -aG dialout "$USER"
+sudo apt update
+sudo apt install -y \
+  git build-essential cmake \
+  python3-colcon-common-extensions python3-rosdep python3-matplotlib \
+  ros-jazzy-ros-gz ros-jazzy-gz-ros2-control ros-jazzy-ros2-controllers
 ```
 
-Log out of Ubuntu and log back in for group membership to take effect. ST-Link USB access errors are separate and require the ST-Link udev rules appropriate to your installation.
+Jazzy and Harmonic are a supported pair; use the matching ROS packages rather than mixing Gazebo versions. See [Gazebo's ROS installation guide](https://gazebosim.org/docs/harmonic/ros_installation/).
 
-## 2. Build and flash the simulation firmware
-
-Stop any running bridge or serial monitor first. Use this setup for simulated actuators, not as a physical prosthesis test.
-
-The working configuration includes this guard in `fw/motors/motor_control/motor_control.c`:
-
-```c
-#ifndef MOTOR_BACKEND_SIM
-    Motor_L298N_MoveToAngle(id, safe_position, safe_speed);
-#endif
-```
-
-It excludes the physical H-bridge movement call in simulation builds while retaining it for hardware builds. The team reported that this corrected missing commands and incorrect simulated movements. Skipped heartbeat sequence values alone do not establish the exact underlying timing mechanism.
-
-`SIM_MODE=1` must enable `MOTOR_BACKEND_SIM` in every source that needs it, including the simulation-specific branches in `board_link.c` and `intent_router.c`. The test configuration also disables `MOTOR_CALIB_MODE` in `Core/Src/main.c`.
-
-Build and flash:
+Initialize rosdep **only if it has not already been initialized on this machine**:
 
 ```bash
-cd "$NPULSE_REPO/Debug"
-make clean
-make SIM_MODE=1 -j4
+sudo rosdep init
 ```
 
-**Stop if compilation fails.** Do not flash a binary left over from an earlier build.
+### 2. Get the repository
 
-Only after successful compilation:
+For a **new checkout only**, when `~/ARM-SOFT-sim-new` does not already exist:
 
 ```bash
-arm-none-eabi-objcopy -O binary "N-PULSE FIRMWARE.elf" firmware.bin
-st-flash --reset write firmware.bin 0x8000000
+cd ~
+git clone --branch integration/sim-new https://github.com/N-Pulse/ARM-SOFT-Firmware.git ARM-SOFT-sim-new
 ```
 
-This flash command was supplied as working for the reference board and firmware layout. It replaces the connected board's firmware. Use only the intended board, and verify the flash address if changing the MCU or bootloader layout.
+All following commands use `~/ARM-SOFT-sim-new`. If you already cloned elsewhere, replace that path consistently. Do not clone over an existing folder or discard uncommitted work to update it.
 
-Wait for successful programming and verification. Firmware starts on the board after reset. No additional Ubuntu command starts the firmware.
-
-For subsequent rebuilds without a build-mode change, the tested command is `make SIM_MODE=1 -j4`. Use a clean build when changing build flags or switching between hardware and simulation modes.
-
-## 3. Build the simulation (first use or after source changes)
-
-Use a fresh terminal and set `NPULSE_REPO` as described above.
+### 3. Install project dependencies
 
 ```bash
+cd ~/ARM-SOFT-sim-new/simulation/ros2_ws
 source /opt/ros/jazzy/setup.bash
-cd "$NPULSE_REPO/simulation/ros2_ws"
-```
-
-On a machine where dependencies are not yet installed, with rosdep already initialized:
-
-```bash
 rosdep update
 rosdep install --from-paths src --ignore-src -r -y --rosdistro jazzy
 ```
 
-Build:
+ROS, Gazebo and toolchains are installed dependencies, not bundled software. `build/`, `install/` and `log/` are generated locally; do not copy them from another machine. Preserve the simulation licenses and attribution under `simulation/LICENSE/`.
 
-```bash
-colcon build --symlink-install
-source install/setup.bash
-ros2 pkg prefix prosthesis_description
+## Repository and files to edit
+
+All paths below are relative to the repository root. Edit source files, never generated files under `build/` or `install/`.
+
+```text
+fw/                                                   Shared firmware C sources
+simulation/ros2_ws/src/npulse_sim_control/
+    src/lockstep_hand_controller.cpp                   ROS/physics/native C adapter
+    src/hand_api.c.inc                                 Native command/feedback boundary
+    msg/HandCommand.msg                               External command definition
+    msg/HandState.msg                                 Telemetry definition
+simulation/ros2_ws/src/prosthesis_description/
+    config/prosthesis_hand_lockstep.yaml               Manual/automatic mode, CSV directory
+    launch/gazebo_hand_lockstep.launch.py              Current launch entry point
+    worlds/prosthesis_hand_zero_gravity.sdf            Gravity and world
+    model/prosthesis_hand_lockstep.urdf.xacro           Links, joints, masses, geometry references
+    model/gazebo_hand_lockstep.xacro                   Gazebo configuration
+    meshes/                                           3D geometry
+tools/sim_hand.py                                    Manual keyboard commands + heartbeat
+tools/generate_wholehand_core.py                     Simulation PID gains
+tools/plot_hand_feedback.py                          Plot generation
+tools/example_hand_test.py                           Example custom ROS test
 ```
 
-The prefix must point inside this checkout's `simulation/ros2_ws/install`. Do not proceed after a failed build. `build/`, `install/` and `log/` are generated locally and must not be copied from a different computer.
+## Configure the operating mode
 
-## 4. Terminal 1: launch Gazebo
+**Edit this exact source file:**
+`simulation/ros2_ws/src/prosthesis_description/config/prosthesis_hand_lockstep.yaml`
 
-Set `NPULSE_REPO` in this terminal, then:
+Open it in VS Code:
 
 ```bash
-cd "$NPULSE_REPO/simulation/ros2_ws"
+cd ~/ARM-SOFT-sim-new
+code simulation/ros2_ws/src/prosthesis_description/config/prosthesis_hand_lockstep.yaml
+```
+
+Inside the existing `fw_hand_controller` section, edit these entries; keep all other parameters:
+
+```yaml
+fw_hand_controller:
+  ros__parameters:
+    automatic_test: false
+    test_csv_directory: "/tmp/npulse-hand-feedback"
+```
+
+- **`false` — manual/external commands:** use the manual console below. This still uses the full closed loop.
+- **`true` — automatic test:** use the automatic-test instructions below. Movement fields from external messages are ignored; the controller chooses its own test sequence.
+
+The checked-in YAML enables automatic testing and contains Margaux's CSV path. Change that path to a writable directory on your machine for automatic tests. The manual console instead uses its own `--csv` path.
+
+**Gravity file:** `simulation/ros2_ws/src/prosthesis_description/worlds/prosthesis_hand_zero_gravity.sdf`. The validated bench uses `<gravity>0 0 0</gravity>` (currently committed). Changing the filename does not change gravity.
+
+After editing either file: stop the old launch with Ctrl+C, rebuild using the build commands below and restart Gazebo. Changing `automatic_test` after controller configuration does not switch its cached operating mode.
+
+## Build the native firmware and simulation
+
+```bash
+cd ~/ARM-SOFT-sim-new/simulation/ros2_ws
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install --packages-select npulse_sim_control prosthesis_description --cmake-force-configure
+```
+
+Continue only after success. `get_value() is deprecated` warnings in the older actuator controller do not indicate build failure.
+
+## Terminal 1 — launch Gazebo
+
+```bash
+cd ~/ARM-SOFT-sim-new/simulation/ros2_ws
 source /opt/ros/jazzy/setup.bash
 source install/setup.bash
 export GZ_SIM_RESOURCE_PATH="$PWD/install/prosthesis_description/share${GZ_SIM_RESOURCE_PATH:+:$GZ_SIM_RESOURCE_PATH}"
-ros2 launch prosthesis_description gazebo.launch.py
+ros2 launch prosthesis_description gazebo_hand_lockstep.launch.py
 ```
 
-Wait for the hand to appear and the controllers to activate. Keep this terminal open. Run only one Gazebo instance for this test.
-
-## 5. Terminal 2: launch the bridge
-
-Set `NPULSE_REPO` in this terminal, then:
+Keep this terminal open and Gazebo playing. Run only one instance. In terminal 2, check:
 
 ```bash
-cd "$NPULSE_REPO"
+cd ~/ARM-SOFT-sim-new
 source /opt/ros/jazzy/setup.bash
 source simulation/ros2_ws/install/setup.bash
-python3 tools/ros2_bridge/sim_bridge_v2.py --port /dev/ttyACM0 --board --verbose
+ros2 control list_controllers
+ros2 param get /fw_hand_controller automatic_test
 ```
 
-This is the command supplied for the final working bridge. It requires the latest `sim_bridge_v2.py` with `--verbose` support, not an earlier version with the same filename. Use the actual serial port if different.
+`joint_state_broadcaster` and `fw_hand_controller` (`LockstepHandController`) must be **active**. The parameter must match the operating mode selected in the YAML.
 
-Expect a bridge-ready message. Keep this terminal open. Do not run the old bridge at the same time or open a serial monitor on the same port.
+## Terminal 2 — send your own movements
 
-## 6. Terminal 3: send movement requests
-
-Set `NPULSE_REPO` in this terminal, then:
+Requires **`automatic_test: false` in `simulation/ros2_ws/src/prosthesis_description/config/prosthesis_hand_lockstep.yaml`**, followed by rebuild/restart. Run:
 
 ```bash
+cd ~/ARM-SOFT-sim-new
 source /opt/ros/jazzy/setup.bash
-source "$NPULSE_REPO/simulation/ros2_ws/install/setup.bash"
+source simulation/ros2_ws/install/setup.bash
+python3 tools/sim_hand.py --limit 15 --csv /tmp/npulse-manual-hand.csv
 ```
 
-Send one request at a time and observe the response before sending the next.
+Type commands at `hand-fw>` **one at a time**, observing each movement:
 
-| Value | Movement |
-|---|---|
-| 0 | Open |
-| 1 | Close |
-| 2 | Pinch |
-| 3 | Wrist right |
-| 4 | Wrist left |
+```text
+start
+status
+open
+close
+pinch
+index 20
+middle 0 15
+wrist_palm
+wrist_dorsi
+rest
+stop
+quit
+```
+
+- `start`: arm/enable and hold the measured starting pose. Wait for **phase 2** before sending movement commands.
+- `NAME DEG [LIMIT]`: one motor target in degrees, e.g. `index 20`; optional command ceiling in %, e.g. `index 20 10` (20° with a 10% ceiling). Default ceiling is 15% with the launch command above. This percentage limits the motor command converted to torque; it is not a speed setting or a physical PWM waveform. Finger names: `thumb`, `index`, `middle`, `ring`, `little`. `wrist_x`, `wrist_y` are differential **motor** coordinates; use named intents for wrist movements.
+- `rest`: retain current targets with PID active. `stop`: disable effort. `quit`: request STOP and close the console.
+- In this console, `neutral` currently means HOLD_CURRENT, not the fixed firmware NEUTRAL pose.
+- `pos` / `status`: inspect targets, measurements, output, phase and causes. **“Requested” confirms publication, not acceptance or convergence.** If stopped/faulted, inspect the cause before an explicit new `start`; there is no automatic recovery.
+
+Keyboard movement commands:
+
+```text
+open          close          pinch
+thumb_open    thumb_close
+index_open    index_close
+middle_open   middle_close
+ring_open     ring_close
+little_open   little_close
+wrist_palm    wrist_dorsi
+wrist_right   wrist_left
+```
+
+These shortcuts are implemented only in **`tools/sim_hand.py`**. They translate to the existing firmware intents; the C PID, ROS messages and internal intent names are unchanged. The previous `intent CLOSE_HAND` and `finger index 20` syntax remains accepted for compatibility.
+
+`preserve_others: true` in the same YAML preserves unaffected targets for single-finger and wrist commands. Power/cylindrical grasp console aliases use CLOSE_HAND; they are not distinct force-controlled grasps.
+
+## Terminal 2 — run the automatic movement test
+
+Requires **`automatic_test: true` and a writable `test_csv_directory` in `simulation/ros2_ws/src/prosthesis_description/config/prosthesis_hand_lockstep.yaml`**, followed by rebuild/restart. **Do not run `sim_hand.py` concurrently.** Start once:
 
 ```bash
-# Close
-ros2 topic pub --once /firmware_intent std_msgs/msg/Int8 "{data: 1}"
+cd ~/ARM-SOFT-sim-new
+source /opt/ros/jazzy/setup.bash
+source simulation/ros2_ws/install/setup.bash
+ros2 topic pub --once /fw_hand_controller/hand_command npulse_sim_control/msg/HandCommand "{enabled: true}"
 ```
+
+The controller executes 19 stages covering the movements above, starting with HOLD_CURRENT and finishing with firmware NEUTRAL then STOP. Wait for `COMPLETE — STOP requested` in terminal 1. Each PASS checks all motor errors <2°, speed <0.05 rad/s and coupling shape error <2° for 0.5 simulated seconds, plus minimum dwell; these are bench criteria, not hardware specifications. The reported error is at validation, not the peak during motion.
+
+The test is one-shot per activation. For a repeatable new trial, stop the launch with Ctrl+C and relaunch using the launch commands above. Repeating START after completion does not replay it. To stop a running test:
 
 ```bash
-# Open
-ros2 topic pub --once /firmware_intent std_msgs/msg/Int8 "{data: 0}"
+cd ~/ARM-SOFT-sim-new
+source /opt/ros/jazzy/setup.bash
+source simulation/ros2_ws/install/setup.bash
+ros2 topic pub --once /fw_hand_controller/hand_command npulse_sim_control/msg/HandCommand "{enabled: false}"
 ```
+
+STOP/fault stops immediately; it does not return to NEUTRAL first. The launch prints the exact automatic CSV path.
+
+## Measurements, plots and simulation gains
+
+Plot the manual CSV (for an automatic run, replace the input path with the one printed by the controller):
 
 ```bash
-# Pinch
-ros2 topic pub --once /firmware_intent std_msgs/msg/Int8 "{data: 2}"
+cd ~/ARM-SOFT-sim-new
+python3 tools/plot_hand_feedback.py /tmp/npulse-manual-hand.csv --motor index --output /tmp/npulse-manual-plots
+xdg-open /tmp/npulse-manual-plots/01_target_tracking.png
 ```
+
+**CSV is an optional measurement recording for analysis**, containing time, targets, measured positions and motor commands. It is not an input to the PID and does not close the loop. The current console writes it automatically; no need to open it to control the hand.
+
+The overview includes all eight motors; `--motor wrist_x` or another motor selects its detailed figure. PNG/PDF and metrics are generated locally. Do not combine recordings across simulation resets.
+
+**Gain file:** `tools/generate_wholehand_core.py` → `SIM_PID_GAINS` (current reference: `{"kp": 5.0, "ki": 0.0, "kd": 1}`). Edit there, rebuild using the build commands above and restart. Overrides apply to a generated SIM copy. **Do not change `fw/motors/motor_control/motor_pid_config.c` for simulation tuning.**
+
+For optional gain comparisons or timing measurements, close Gazebo first and run one tool at a time:
 
 ```bash
-# Wrist right
-ros2 topic pub --once /firmware_intent std_msgs/msg/Int8 "{data: 3}"
+cd ~/ARM-SOFT-sim-new
+source /opt/ros/jazzy/setup.bash
+source simulation/ros2_ws/install/setup.bash
+python3 tools/test_pid_sweep.py --help
+python3 tools/check_sim_timing.py --help
 ```
+
+## Create and run your own Python test
+
+Use **`automatic_test: false` in `simulation/ros2_ws/src/prosthesis_description/config/prosthesis_hand_lockstep.yaml`**. Rebuild/restart using the build and launch commands above. Close `sim_hand.py`: only one operator may send commands at a time.
+
+An example is provided in **`tools/example_hand_test.py`**. Copy it to your own file:
 
 ```bash
-# Wrist left
-ros2 topic pub --once /firmware_intent std_msgs/msg/Int8 "{data: 4}"
+cd ~/ARM-SOFT-sim-new
+cp -i tools/example_hand_test.py tools/my_hand_test.py
+code tools/my_hand_test.py
 ```
 
-### Individual motor debug commands
+Inside `main()`, change only the sequence under `EDIT YOUR TEST SEQUENCE HERE`, for example:
 
-The supplied final bridge and simulation-only block in `intent_router.c` implement these additional requests. They request a target for one motor; they are not a guarantee that the physical or simulated joint reaches that angle.
+```python
+hand.motor("index", 20)       # Degrees; other targets are preserved with preserve_others=true.
+hand.motor("middle", 30, 10)  # 30 degrees, 10% command ceiling.
+hand.move("open")
+hand.move("close")
+hand.move("pinch")
+hand.move("wrist_palm")
+```
 
-| Motor | Request 30 degrees | Request 0 degrees |
-|---|---|---|
-| Thumb | 10 | 20 |
-| Index | 11 | 21 |
-| Middle | 12 | 22 |
-| Ring | 13 | 23 |
-| Little | 14 | 24 |
-| Wrist X | 15 | 25 |
-| Wrist Y | 16 | 26 |
-| Palm | 17 | 27 |
+Keep `hand.connect()`, `hand.start()` and the `finally`/STOP cleanup. `move()` accepts the same 17 named shortcuts as the console; `motor()` takes a motor name, angle in degrees and optional ceiling (default 15%). A named move retains the currently selected ceiling. Prefer named moves for the wrist.
 
-Use the same `/firmware_intent` publication command with the desired value. Firmware safety limits still apply, including the palm target limit. Other motor targets are not explicitly reset by these commands. Ensure `MOTOR_BACKEND_SIM` is enabled for `intent_router.c` before using them.
+In a second terminal, with Gazebo already running:
 
-## 7. Check the result and stop
+```bash
+cd ~/ARM-SOFT-sim-new
+source /opt/ros/jazzy/setup.bash
+source simulation/ros2_ws/install/setup.bash
+python3 tools/my_hand_test.py
+```
 
-For each request, check:
+The example checks that automatic mode is off, explicitly starts HOLD_CURRENT, publishes a heartbeat and waits for matching controller acknowledgements. Each movement waits for **all eight motor errors <2 degrees and speeds <0.05 rad/s for 0.5 simulated seconds**, with a 15-simulated-second / 40-wall-second deadline. It requests STOP on completion or error; a lost client is also covered by the controller's lease. STOP releases effort, it does not hold the final pose. It does not auto-rearm after a fault.
 
-1. The bridge logs that it sent the intent.
-2. The firmware acknowledges or produces motor targets.
-3. The virtual joints move in Gazebo.
-4. The movement matches the intended pose and direction.
+This is an example smoke test, not the full automatic suite: it does not check individual phalange shape, contact forces or physical grasping. Its Python logic is checked locally; run it on the ROS/Gazebo VM before using it for a demonstration.
 
-`publishing #1` only confirms ROS publication. It does not confirm correct firmware execution. Record expected and observed positions for all five movements and repeat the sequence to assess consistency.
+**No direct calls into the C library are needed from your test.** It publishes `HandCommand` and reads `HandState` on the VM; the existing ROS controller feeds the native C firmware and applies its outputs to Gazebo. Another program can implement the same ROS contract below. A physical board needs its own transport adapter, which is not implemented.
 
-Press Ctrl+C in the bridge terminal, then in the Gazebo launch terminal. This stops the host programs; it does not power off the board.
+## Input/output for an external ROS client
 
-## Current bridge limitations
+Use **manual mode** (see "Configure the operating mode"). There must be only one command owner; do not run the console beside another publisher.
 
-- In `--board` mode, joint feedback and heartbeat acknowledgements are not sent to the board. `/joint_states` is read locally for trajectory construction and target/position reporting.
-- `ALL_STOP` currently logs a warning only. It does not cancel Gazebo commands or clear the cached targets, which the bridge continues to publish. Do not treat this as a validated simulated emergency stop.
-- The current mapping applies the same motor angle to several joints. Thumb/palm mapping remains provisional.
-- With `--verbose`, the bridge reports received targets and CRC failures. Some guard-message CRC warnings are suppressed by the code; this is not proof that serial traffic is error-free.
-- The current shutdown can report an already-shutdown ROS context after Ctrl+C. This is a cleanup issue distinct from command delivery.
+- Input: `/fw_hand_controller/hand_command`, `npulse_sim_control/msg/HandCommand`.
+- Output: `/fw_hand_controller/hand_state`, `npulse_sim_control/msg/HandState`.
+- Definitions: `simulation/ros2_ws/src/npulse_sim_control/msg/HandCommand.msg` and `HandState.msg`.
+- Reference publisher: **`tools/sim_hand.py`**, including its 50-ms heartbeat and timestamp/counter construction.
+
+A custom publisher must provide a nonzero session, increment run on explicit START, increase sequence every publication, increase revision on each new command, and send fresh same-VM `time.monotonic_ns()` timestamps. Keep revision constant during heartbeat repetitions. Set enabled, limit (1..100) and all eight target entries. For named actions use zero target entries and the action IDs below; fields are not hardware packet IDs.
+
+```text
+0 OPEN_HAND       1 CLOSE_HAND      2 PINCH
+3 ROTATE_WRIST_R  4 ROTATE_WRIST_L
+5 THUMB_OPEN      6 THUMB_CLOSE
+7 INDEX_OPEN      8 INDEX_CLOSE
+9 MIDDLE_OPEN    10 MIDDLE_CLOSE
+11 RING_OPEN     12 RING_CLOSE
+13 LITTLE_OPEN   14 LITTLE_CLOSE
+15 WRIST_PALM    16 WRIST_DORSI
+```
+
+Special actions: -3 HOLD_CURRENT, -2 real firmware NEUTRAL, -1 masked motor targets. For -1, `target_mask` selects motors and `targets` contains radians in order: thumb, index, middle, ring, little, wrist A, wrist B, palm. The adapter rejects nonfinite targets or any magnitude >2 radians. This sanity check is not a validated mechanical range.
+
+The current manual operator lease is 500 wall ms. Keep publishing valid heartbeat messages (the console uses 20 Hz); loss stops actuation and requires explicit restart. A one-shot `{enabled: true}` with default fields works only for the automatic test, **not** manual control. A client should verify matching session/run, phase 2, armed/enabled state and command revision in HandState; acknowledgement is not convergence.
+
+**Decoding:** the implemented connection point is this ROS input. Direct USB/UART communication with a decoding board is **not implemented**. The existing inner C PID/Gazebo loop does not require changes to accept commands through this ROS interface. Remote clients cannot use another machine's monotonic clock directly; timestamps/session handling must be adapted locally on the simulation VM.
 
 ## Troubleshooting
 
-| Symptom | Check |
-|---|---|
-| Serial port not found | Board connection, UTM USB attachment and actual `/dev/ttyACM*` name. |
-| No matching subscription | Bridge is running in `--board` mode and both terminals use the same ROS environment. |
-| Bridge rejects `--verbose` | You are using an older bridge file. Check the version in this branch. |
-| Hand is invisible | Gazebo resource path and installed meshes; use the launch sequence above. |
-| Controllers already loaded | Stop old simulation processes before relaunching. |
-| Repeated `ALL_STOP` | Inspect firmware stop/fault handling and simulation compile flags. Restarting the bridge does not reset a latched firmware fault. Do not simply suppress stop messages. |
-| Repeated CRC warnings or missing targets | Check the matching bridge/firmware versions, serial traffic and exclusion of the L298N movement call in simulation mode. Preserve logs for diagnosis. |
-| New debug commands trigger a stop | Verify the simulation define reaches `intent_router.c` and that firmware accepts those IDs. |
+- **The predefined sequence runs instead of your command:** edit `automatic_test: false` in `simulation/ros2_ws/src/prosthesis_description/config/prosthesis_hand_lockstep.yaml`, rebuild and fully restart the launch. Confirm with `ros2 param get /fw_hand_controller automatic_test` after sourcing the workspace.
+- **A controller stays unconfigured:** read Terminal 1. With automatic testing, an unwritable `test_csv_directory` prevents configuration; replace the account-specific path in the same YAML. Also check the build and joint configuration.
+- **No matching subscription / no telemetry:** wait for an active controller, source this checkout's installed workspace, and ensure all terminals use the same ROS domain.
+- **“Requested” but no movement:** inspect `status`. Phase 2, armed and enabled indicate an active run; publication alone is not acceptance. Inspect stop causes before explicit restart; do not bypass guards to hide a failure.
+- **Hand invisible / duplicate controllers:** check the resource path and stop old launch processes. Closing the GUI alone can leave the server running. Use Ctrl+C in the launch terminal before starting again.
+- **Automatic START does nothing after a completed test:** the sequence is one-shot. Fully stop/relaunch for a fresh trial.
+- **VM is slower than real time:** control follows simulation time. RTF and end-to-end input latency are different measurements; use the timing tool rather than assuming real-time performance.
 
-## Next steps
+## Current validation and limits
 
-- Correct any remaining movement discrepancies and confirm motor-to-joint mapping, directions and limits, especially thumb/palm coupling.
-- Agree on expected poses and tolerances for all five movements; record repeatable results.
-- Keep the simulation build flags durable across generated Makefile regeneration.
-- Implement and validate feedback and stop behaviour before describing this as a closed-loop firmware test.
-- Validate this guide from a clean clone after publishing the branch, and record the tested commit, board, tool versions and results.
-
-## Maintainer publication checklist
-
-Before publishing, include the exact working bridge and firmware changes, all required simulation sources and licenses. Exclude generated build outputs. Review `*.sh` ignore rules so useful launch scripts are not silently omitted. Do not claim a clean-clone test until it has been performed.
-
-The reviewed Makefile expressions use `$(if $(SIM_MODE),-DMOTOR_BACKEND_SIM,)`: any nonempty value, including `0`, enables the define. Use `SIM_MODE=1` for this guide; do not use `SIM_MODE=0` to select hardware mode. Calibration settings must also be reviewed separately before hardware use.
+- Reported VM tests cover all eight motor coordinates: individual fingers, whole-hand opening/closing, pinch pose, wrist rotation and flexion, in zero gravity.
+- Mechanics, tendon/phalange coupling, masses and command-to-torque conversion are provisional. Real hardware may hold its pose unpowered; that passive mechanism is not reproduced accurately. Zero-gravity success is not gravity validation.
+- `start` holds the pose measured at that moment, including a drooped pose if gravity has moved the hand. `stop` releases effort; it does not return to a safe pose or hold it.
+- A PINCH or CLOSE_HAND pose is not proof of a successful contact grasp or validated haptic feedback.
+- Simulation gains are separate from hardware gains. Native control tests do not validate board electronics, physical UART/encoders, hardware scheduling or anatomical motion limits.
+- A gain sweep compares different gains **with feedback active in every trial**; it is not a with/without-feedback experiment.
+- The keyboard shortcuts were tested on the VM. The new `example_hand_test.py` has local logic checks only and still needs a full ROS/Gazebo run. Do not claim every setup step was validated on a fresh machine.
