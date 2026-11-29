@@ -76,9 +76,9 @@ Les boutons **Flexion**, **Extension**, **Tourner** et **Retour au neutre** comm
 
 Les mesures sont enregistrées dans **`recordings/`** au format CSV. **Courbes** affiche les mesures ; **Exporter PNG** enregistre leur image.
 
-## PPR inconnu : valeur à identifier
+## PPR à vérifier
 
-**Le PPR réel des encodeurs est inconnu.** `ppr = 512` est conservé comme
+**Le PPR réel des encodeurs est inconnu.** `ppr = 4096` est conservé comme
 **valeur par défaut non confirmée** pour les deux moteurs. La calibration
 accepte ce profil, mais ne mesure ni ne vérifie le PPR : adapter cette valeur
 aux mesures ou à la fiche de l'encodeur.
@@ -96,7 +96,7 @@ Le champ `ppr` désigne les périodes d'**un seul canal** par tour d'encodeur, *
 | 2 048 | 8 192 |
 | 4 096 | 16 384 |
 
-Ces **hypothèses ne sont pas des options confirmées du modèle installé** ; la liste n'est pas exhaustive. Une fiche annonçant 2048 comptes/tour **après ×4** correspond à `ppr = 512`.
+Ces **hypothèses ne sont pas des options confirmées du modèle installé**
 
 Pour départager les valeurs, garder les moteurs désarmés et la puissance moteur coupée : relever les **comptes bruts** avant/après un déplacement manuel connu d'une sortie de réducteur (commande console `encoder`). Avec encodeur **avant** le réducteur :
 
@@ -121,7 +121,7 @@ Après modification : relancer l'application, recharger le profil, refaire le ne
 | `safety` | `DELTA`, `STALL_PWM`, `STALL_DEG`, `STALL_MS`, `SETTLE_DEG_S`, `HOLD_ERROR_DEG`, `HOLD_ERROR_MS` ; détails commentés dans le fichier. |
 | Encodeurs | `ppr`, `gear_ratio`, `encoder_sign`, `encoder_location`, séparément pour M1 et M2. |
 | PC / cycle | `PORT`, `BAUDRATE`, `TELEMETRY_HZ`, `PLOT_HISTORY_SECONDS`, `CYCLE_FLEXION_DEG`, `CYCLE_EXTENSION_DEG`. |
-| Trajectoire | `MOTION_SPEED_DEG_S` (9°/s) et `MOTION_ACCEL_DEG_S2` (4,5°/s²), pour les cycles et commandes simples. |
+| Trajectoire | `MOTION_SPEED_DEG_S` (18°/s) et `MOTION_ACCEL_DEG_S2` (9°/s²), pour les cycles et commandes simples. |
 | PWM maximal | 50 % sur les deux moteurs, au 6e emplacement de `pid` pour chaque moteur. |
 
 `motor_config()` fournit les valeurs communes initiales ; `MOTORS[1]` et
@@ -146,15 +146,16 @@ M2 = rotation − flexion
 **Angles en degrés de sortie des réducteurs**, y compris les 180° : vérifier les sens et la correspondance avec le poignet réel. Les PID maintiennent la position après arrivée.
 
 Pour les cycles et commandes simples, le PC envoie une seule commande par trajet :
-`move wrist FLEX ROTATION VITESSE ACCELERATION` (°, °/s, °/s²). Reflasher la carte
-et relancer le client pour utiliser cette commande. Le STM32 calcule la rampe
+`move wrist FLEX ROTATION VITESSE ACCELERATION` (°, °/s, °/s²). Si le firmware
+installé prend déjà en charge cette commande, relancer le client suffit après
+un changement de vitesse ou d'accélération. Le STM32 calcule la rampe
 à chaque cycle de contrôle (10 ms). La télémétrie distingue la consigne instantanée
 `target_deg` de la destination `goal_deg`. L'arrivée exige la fin de la rampe et
 la stabilisation des deux moteurs. Les deux références
-moteur suivent ensemble le même trajet, à 9°/s au maximum par défaut. Cette vitesse règle la rampe de consigne. La vitesse mesurée
+moteur suivent ensemble le même trajet, à 18°/s au maximum par défaut. Cette vitesse règle la rampe de consigne. La vitesse mesurée
 reste disponible pour le PID, la détection de stabilisation et les courbes.
 Le firmware borne le PWM à 50 % pour les deux moteurs dans les deux sens.
-Un trajet de 180° prend environ 22 s de rampe, plus l'attente finale de position.
+Un trajet de 180° prend environ 12 s de rampe, plus l'attente finale de position.
 Un trajet prévu trop long pour le délai moteur est refusé avant mouvement.
 Les commandes avancées `move`, `jog` et `test` restent des consignes directes.
 
