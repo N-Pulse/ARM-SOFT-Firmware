@@ -27,8 +27,8 @@ bool Handshake_DecodeHello(const uint8_t *frame, size_t length, bool *matches)
        frame[0]!=HANDSHAKE_HELLO || frame[2]!=6U) return false;
     uint16_t crc=(uint16_t)frame[7]|((uint16_t)frame[8]<<8U);
     if(crc!=Handshake_Crc16(frame,7)) return false;
-    *matches=frame[3]==HANDSHAKE_PROTO_VER && frame[4]==HANDSHAKE_STATUS_LEN &&
-             frame[5]==HANDSHAKE_DATA_LEN && frame[6]==HANDSHAKE_HB_PERIOD_MS;
+    *matches=frame[3]==HANDSHAKE_PROTO_VER && frame[4]==HANDSHAKE_STATUS_BITS &&
+             frame[5]==HANDSHAKE_DATA_BITS && frame[6]==HANDSHAKE_HB_PERIOD_MS;
     return true;
 }
 size_t Handshake_EncodeReply(uint8_t *out, size_t capacity, uint8_t seq, bool matches)
@@ -36,8 +36,8 @@ size_t Handshake_EncodeReply(uint8_t *out, size_t capacity, uint8_t seq, bool ma
     if(!out || capacity<HANDSHAKE_HELLO_SIZE) return 0;
     out[0]=matches ? HANDSHAKE_ACK : HANDSHAKE_NACK; out[1]=seq; out[2]=6;
     /* Both replies advertise the local version, including on disagreement. */
-    out[3]=HANDSHAKE_PROTO_VER; out[4]=HANDSHAKE_STATUS_LEN;
-    out[5]=HANDSHAKE_DATA_LEN; out[6]=HANDSHAKE_HB_PERIOD_MS;
+    out[3]=HANDSHAKE_PROTO_VER; out[4]=HANDSHAKE_STATUS_BITS;
+    out[5]=HANDSHAKE_DATA_BITS; out[6]=HANDSHAKE_HB_PERIOD_MS;
     uint16_t crc=Handshake_Crc16(out,7);
     out[7]=(uint8_t)crc; out[8]=(uint8_t)(crc>>8U);
     return HANDSHAKE_HELLO_SIZE;

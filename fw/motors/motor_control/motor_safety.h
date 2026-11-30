@@ -21,13 +21,6 @@ typedef enum {
 
 #define MOTOR_STOP_CAUSE_COUNT 12U
 
-typedef struct {
-    uint32_t ms, cause, motor_mask, epoch, state, sequence;
-} motor_safety_event_t;
-/* Bounded deferred diagnostics: never UART/printf from safety or an ISR. */
-bool MotorSafety_PeekEvent(motor_safety_event_t *out);
-void MotorSafety_ConsumeEvent(uint32_t sequence);
-uint32_t MotorSafety_DroppedEvents(void);
 void MotorSafety_CancelCommandsLocked(void);
 void MotorSafety_Init(void);
 bool MotorSafety_FilterCommand(motor_id_t id, float *position, uint8_t *speed_percent);

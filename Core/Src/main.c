@@ -33,6 +33,7 @@
 #include "board_link.h"
 #include "encoder_bsp.h"
 #include "hw_telemetry.h"
+#include "hw_test_config.h"
 #include "adc_dma_bsp.h"
 #include "force_sensor.h"
 #include "battery.h"
@@ -2570,7 +2571,9 @@ static void TelemetryTask(void *argument)
 {
   (void)argument;
   const TickType_t period = pdMS_TO_TICKS(10);
+#if N_PULSE_HW_SINGLE_MOTOR_TEST
   uint32_t last_telemetry = HAL_GetTick();
+#endif
 
   while (1)
   {
@@ -2579,12 +2582,12 @@ static void TelemetryTask(void *argument)
     ForceSensor_Service();
     Battery_Service();
     StatusLeds_Service();
+#endif
+#if N_PULSE_HW_SINGLE_MOTOR_TEST
     if ((uint32_t)(HAL_GetTick()-last_telemetry) >= N_PULSE_TELEMETRY_PERIOD_MS) {
       last_telemetry = HAL_GetTick();
       HWTelemetry_Service();
     }
-#else
-    (void)last_telemetry;
 #endif
     MotorEstimation_Service();
     vTaskDelay(period);

@@ -1,6 +1,7 @@
 #include "status_leds.h"
 #include "status_leds_config.h"
 #include "comms_session.h"
+#include "data_protocol.h"
 #include "haptics.h"
 #include "motor_lock.h"
 #include "controller_status.h"
@@ -33,8 +34,14 @@ void StatusLeds_Service(void) {
     last_update_ms=now;
     status_led_color_t next[STATUS_LED_COUNT]={STATUS_LED_RED,STATUS_LED_RED,STATUS_LED_RED};
     comms_peer_status_t decoding; CommsSession_GetPeerStatus(&decoding);
-    if(decoding.valid && decoding.state==STATUS_LEDS_DECODING_NORMAL_VALUE)
-        next[STATUS_LED_DECODING]=STATUS_LED_GREEN;
+    if(decoding.valid) {
+        switch(decoding.state) {
+        case DATA_STATUS_NORMAL: next[STATUS_LED_DECODING]=STATUS_LED_GREEN; break;
+        case DATA_STATUS_WARNING: next[STATUS_LED_DECODING]=STATUS_LED_ORANGE; break;
+        case DATA_STATUS_ERROR:
+        default: next[STATUS_LED_DECODING]=STATUS_LED_RED; break;
+        }
+    }
     haptics_status_t haptics; Haptics_GetStatus(&haptics);
     if(Haptics_GetState()==HAPTICS_STREAMING && haptics.valid &&
        (uint32_t)(now-haptics.timestamp_ms)<STATUS_LEDS_HAPTICS_TIMEOUT_MS &&

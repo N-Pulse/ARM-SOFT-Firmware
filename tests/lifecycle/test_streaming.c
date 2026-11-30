@@ -21,17 +21,14 @@ static void advance(unsigned ms) {
         ms-=dt;
     }
 }
-static size_t make_data(uint8_t *f,unsigned action) {
-    const size_t n=HANDSHAKE_STATUS_LEN+HANDSHAKE_DATA_LEN+5U;
-    f[0]=DATA_PACKET_TYPE; f[1]=0x7b; f[2]=(uint8_t)(n-3U);
-    memset(f+3,0xaa,HANDSHAKE_STATUS_LEN); /* Deliberately not protobuf. */
-    memcpy(f+3+HANDSHAKE_STATUS_LEN,close_hand+2,HANDSHAKE_DATA_LEN);
-    f[3+HANDSHAKE_STATUS_LEN+HANDSHAKE_DATA_LEN-1]=(uint8_t)action;
+static size_t make_data(uint8_t *f,uint8_t class_vector) {
+    const size_t n=7;
+    f[0]=0x10; f[1]=0x7b; f[2]=0x04; f[3]=0x01; f[4]=class_vector;
     uint16_t crc=Handshake_Crc16(f,n-2); f[n-2]=(uint8_t)crc; f[n-1]=(uint8_t)(crc>>8);
     return n;
 }
-static void send_action(unsigned action) {
-    uint8_t f[COMMS_PAYLOAD_MAX+5]; size_t n=make_data(f,action);
+static void send_class(uint8_t class_vector) {
+    uint8_t f[DATA_FRAME_SIZE]; size_t n=make_data(f,class_vector);
     inject(f,n); drain(); tx_all();
 }
 static float target(void) {
@@ -54,7 +51,7 @@ static void send_control(unsigned command) {
 }
 static void reconnect_and_safety_tests(void) {
     for(unsigned mismatch=0;mismatch<5;++mismatch) {
-        work(); send_action(ACTION_CLOSE_HAND); float previous=target();
+        work(); send_class(0x20); float previous=target();
         uint32_t old_generation=CommsSession_HandshakeGenerationLocked();
         advance(HANDSHAKE_HB_PERIOD_MS);
         assert(CommsSession_GetState()==APP_INIT_HANDSHAKE && !CommsSession_HasSession());
@@ -67,7 +64,7 @@ static void reconnect_and_safety_tests(void) {
         inject(h,sizeof(h)); drain(); assert(!CommsSession_HasSession());
         tx_all(); assert(wire_size==9 && wire[0]==(mismatch<4 ? 3 : 2));
         assert(CommsSession_GetState()==APP_WORK && CommsSession_HasSession());
-        send_action(ACTION_OPEN_HAND); assert(target()==0); /* Fresh intent guard. */
+        send_class(0x40); assert(target()==0); /* Fresh intent guard. */
     }
     puts("PASS heartbeat restarts exact SYNC/HELLO/ACK-or-NACK/work path without homing, target loss, or old intent guard");
 
@@ -93,17 +90,17 @@ static void reconnect_and_safety_tests(void) {
     inject(h,sizeof(h)); drain(); tx_all(); assert(CommsSession_HasSession());
     puts("PASS saturated old TX queue cannot put HELLO reply before new-session SYNC");
 
-    work(); send_action(ACTION_CLOSE_HAND); float previous=target();
+    work(); send_class(0x20); float previous=target();
     for(unsigned cmd=1;cmd<=8;++cmd) send_control(cmd);
     const uint8_t stop[]={0xaa,2,0x22,0}; inject(stop,sizeof(stop)); drain(); tx_all();
     assert(target()==previous && !MotorSafety_IsFaultActive() && CommsSession_GetState()==APP_WORK);
     assert(diagnostics().applied==1);
     for(unsigned i=0;i<4;++i) { advance(20); send_control(CONTROL_QUERY); }
-    advance(20); assert(CommsSession_GetState()==APP_INIT_HANDSHAKE);
+    advance(HANDSHAKE_HB_PERIOD_MS-80); assert(CommsSession_GetState()==APP_INIT_HANDSHAKE);
     puts("PASS all remote Control and legacy Stop commands ignored; rejected controls do not keep heartbeat alive");
 
     for(unsigned i=0;i<MOTOR_STOP_CAUSE_COUNT;++i) {
-        work(); send_action(ACTION_CLOSE_HAND);
+        work(); send_class(0x20);
         motor_stop_cause_t cause=(motor_stop_cause_t)(1U<<i);
         if(cause==MOTOR_STOP_FORCE) force(MOTOR_INDEX,65000);
         else if(cause==MOTOR_STOP_DRIVER) { hardware_fault=true; MotorSafety_Poll(); }
@@ -132,78 +129,105 @@ static void reconnect_and_safety_tests(void) {
 }
 int main(void) {
     handshake_regression_suite();
+    work();
+    unsigned handshake_tx_calls=uart_tx_calls;
+    drain(); tx_all();
+    for(unsigned i=0;i<22;++i) {
+        send_class(i%2==0 ? 0x20 : 0x40);
+        advance(50);
+        HWTelemetry_Service();
+    }
+    drain(); tx_all();
+    assert(CommsSession_HasSession() && diagnostics().applied>1 && uart_tx_calls==handshake_tx_calls);
+    MotorSafety_RequestStopCause(MOTOR_STOP_FORCE,MOTOR_INDEX);
+    drain(); tx_all();
+    assert_stopped();
+    assert(CommsSession_GetState()==APP_FAULT && uart_tx_calls==handshake_tx_calls);
+    puts("PASS normal UART4 sends no status or safety frames after handshake");
+
+    assert(Data_DecodeAction(0x10)==ACTION_ROTATE_WRIST_L);
+    assert(Data_DecodeAction(0x08)==ACTION_ROTATE_WRIST_R);
+    work(); send_class(0x80);
+    for(unsigned i=0;i<MOTOR_COUNT;++i) {
+        motor_state_t snapshot;
+        assert(Motor_GetSnapshot((motor_id_t)i,&snapshot));
+        assert(snapshot.target_position==MotorMap_GetPose(MOTOR_POSE_NEUTRAL,(motor_id_t)i));
+    }
+    assert(diagnostics().applied==1);
+    puts("PASS Rest frame applies the neutral pose on every motor");
+
     work(); float closed=MotorMap_GetPose(MOTOR_POSE_CLOSED,MOTOR_INDEX);
-    send_action(ACTION_CLOSE_HAND); assert(target()==closed && diagnostics().applied==1);
-    advance(10); send_action(ACTION_CLOSE_HAND);
+    send_class(0x20); assert(target()==closed && diagnostics().applied==1);
+    advance(10); send_class(0x20);
     assert(diagnostics().applied==1 && diagnostics().repeated==1);
-    advance(39); send_action(ACTION_OPEN_HAND);
+    advance(39); send_class(0x40);
     assert(target()==closed && diagnostics().guard_dropped==1);
-    advance(1); send_action(ACTION_OPEN_HAND);
+    advance(1); send_class(0x40);
     assert(target()==0 && diagnostics().applied==2); /* Exact 50 ms boundary. */
     assert(CommsSession_GetState()==APP_WORK);
-    advance(20); send_action(ACTION_PINCH); assert(target()==0);
+    advance(20); send_class(0x06); assert(target()==0);
     advance(40); assert(target()==0); /* Dropped means never replayed later. */
-    send_action(ACTION_PINCH); assert(target()>0 && diagnostics().applied==3);
+    send_class(0x06); assert(target()>0 && diagnostics().applied==3);
     lifecycle_status_t s; CommsSession_GetStatus(&s);
     assert(s.queue_depth==0 && s.action_done==0 && s.action_sequence==3);
     puts("PASS immediate DATA dispatch, skipped Status, repeated intent does not restart guard; 49 ms drops, 50 ms preempts unfinished motion; no replay/queue/completion state");
 
     work();
-    for(unsigned i=0;i<40;++i) { send_action(ACTION_CLOSE_HAND); advance(40); }
+    for(unsigned i=0;i<40;++i) { send_class(0x20); advance(40); }
     assert(diagnostics().applied==1 && diagnostics().repeated==39 && diagnostics().link_timeouts==0);
     assert(CommsSession_GetState()==APP_WORK);
     /* Last valid packet was 40 ms ago. */
     advance(HANDSHAKE_HB_PERIOD_MS-41); assert(diagnostics().link_timeouts==0);
     advance(1); assert(diagnostics().link_timeouts==1 && CommsSession_GetState()==APP_INIT_HANDSHAKE);
     assert(!(MotorSafety_GetStopCauses()&MOTOR_STOP_LINK));
-    float held_target=target(); send_action(ACTION_OPEN_HAND); assert(target()==held_target);
+    float held_target=target(); send_class(0x40); assert(target()==held_target);
     advance(200); assert(diagnostics().link_timeouts==1);
     puts("PASS repeated intents keep heartbeat alive; configured silence deadline restarts handshake and records one timeout; no late intent execution");
 
-    work(); send_action(ACTION_CLOSE_HAND); advance(25); send_action(ACTION_OPEN_HAND);
-    advance(75); assert(CommsSession_GetState()==APP_WORK && diagnostics().link_timeouts==0);
+    work(); send_class(0x20); advance(25); send_class(0x40);
+    advance(HANDSHAKE_HB_PERIOD_MS-25); assert(CommsSession_GetState()==APP_WORK && diagnostics().link_timeouts==0);
     advance(25); assert(diagnostics().link_timeouts==0); /* Deadline between safety polls. */
     advance(15); assert(diagnostics().link_timeouts==1); /* Dropped action refreshed RX activity. */
     puts("PASS protection-period discarded intents refresh heartbeat without extending the action guard");
 
-    work(); send_action(ACTION_CLOSE_HAND); advance(20);
-    uint8_t backlog[COMMS_PAYLOAD_MAX+5]; size_t backlog_size=make_data(backlog,ACTION_OPEN_HAND);
+    work(); send_class(0x20); advance(20);
+    uint8_t backlog[COMMS_PAYLOAD_MAX+5]; size_t backlog_size=make_data(backlog,0x40);
     inject(backlog,backlog_size); advance(40); drain(); tx_all();
     assert(target()==closed && diagnostics().guard_dropped==1);
     puts("PASS intent received inside protection interval stays discarded even when RX processing occurs after 50 ms");
 
-    work(); uint8_t f[COMMS_PAYLOAD_MAX+5]; size_t n=make_data(f,ACTION_CLOSE_HAND);
+    work(); uint8_t f[COMMS_PAYLOAD_MAX+5]; size_t n=make_data(f,0x20);
     inject(f,4); drain(); assert(diagnostics().applied==0);
     inject(f+4,n-4); drain(); tx_all(); assert(diagnostics().applied==1);
-    advance(50); n=make_data(f,ACTION_PINCH); f[n-1]^=1;
+    advance(50); n=make_data(f,0x06); f[n-1]^=1;
     inject(f,n); drain(); tx_all(); assert(diagnostics().applied==1);
-    advance(50); assert(diagnostics().link_timeouts==1);
+    advance(HANDSHAKE_HB_PERIOD_MS-50); assert(diagnostics().link_timeouts==1);
     puts("PASS fragmented DATA accepted only after full CRC; corrupt CRC cannot update target or heartbeat");
 
-    work(); n=make_data(f,ACTION_COUNT); inject(f,n); drain(); tx_all();
+    work(); n=make_data(f,0x60); inject(f,n); drain(); tx_all();
     assert(diagnostics().applied==0); advance(HANDSHAKE_HB_PERIOD_MS); assert(diagnostics().link_timeouts==1);
-    work(); n=make_data(f,ACTION_CLOSE_HAND); f[2]--;
+    work(); n=make_data(f,0x20); f[2]--;
     inject(f,n); drain(); tx_all(); assert(diagnostics().applied==0);
-    puts("PASS unknown protobuf action and wrong DATA length rejected");
+    puts("PASS unknown class vector and wrong DATA length rejected");
 
-    boot_to_handshake(); send_action(ACTION_CLOSE_HAND); assert(diagnostics().applied==0);
+    boot_to_handshake(); send_class(0x20); assert(diagnostics().applied==0);
     puts("PASS DATA before successful handshake cannot move motors");
 
     work(); inject(close_hand,sizeof(close_hand)); drain(); tx_all();
     assert(diagnostics().applied==0);
-    send_action(ACTION_CLOSE_HAND); assert(diagnostics().applied==1);
+    send_class(0x20); assert(diagnostics().applied==1);
     puts("PASS legacy AA/protobuf actions cannot bypass production DATA CRC verification");
 
     boot_to_handshake(); uint8_t early_hello[9]; make_hello(early_hello,25,4);
     inject(early_hello,sizeof(early_hello)); drain();
-    n=make_data(f,ACTION_CLOSE_HAND); inject(f,n); /* RX arrived before ACK completion. */
+    n=make_data(f,0x20); inject(f,n); /* RX arrived before ACK completion. */
     tx_all(); drain(); tx_all();
     assert(CommsSession_GetState()==APP_WORK && diagnostics().applied==0);
-    send_action(ACTION_CLOSE_HAND); assert(diagnostics().applied==1);
+    send_class(0x20); assert(diagnostics().applied==1);
     puts("PASS pre-ACK DATA backlog cannot execute after the TX worker enters WORK");
 
-    work(); send_action(ACTION_CLOSE_HAND); advance(50);
-    n=make_data(f,ACTION_OPEN_HAND); inject(f,n);
+    work(); send_class(0x20); advance(50);
+    n=make_data(f,0x40); inject(f,n);
     Motor_StopAll(); drain(); tx_all();
     assert(CommsSession_GetState()==APP_FAULT && !Motor_IsEnabled(MOTOR_INDEX));
     assert(diagnostics().applied==1);
@@ -211,8 +235,8 @@ int main(void) {
 
     work(); clock_ms=UINT32_MAX-25U;
     CommsSession_Init(true); CommsSession_HandshakeReplySentLocked(epoch(),CommsSession_HandshakeGenerationLocked(),clock_ms,true);
-    send_action(ACTION_CLOSE_HAND); clock_ms+=49U; send_action(ACTION_OPEN_HAND);
-    assert(target()==closed); clock_ms+=1U; send_action(ACTION_OPEN_HAND); assert(target()==0);
+    send_class(0x20); clock_ms+=49U; send_class(0x40);
+    assert(target()==closed); clock_ms+=1U; send_class(0x40); assert(target()==0);
     puts("PASS action guard and heartbeat arithmetic across HAL tick wrap");
     reconnect_and_safety_tests();
     return 0;

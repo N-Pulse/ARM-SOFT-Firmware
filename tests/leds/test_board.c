@@ -63,6 +63,12 @@ int main(void) {
     abort_fails=false; now=UINT32_MAX-1; StatusLeds_BoardInit();
     ++now; StatusLeds_BoardService(); assert(sends==4);
     ++now; StatusLeds_BoardService(); assert(sends==5); expect(STATUS_LED_RED);
+    StatusLeds_BoardWrite(STATUS_LED_DECODING,STATUS_LED_ORANGE);
+    ++now; huart3.gState=HAL_UART_STATE_READY; StatusLeds_BoardService();
+    now+=2U; StatusLeds_BoardService(); assert(sends==6);
+    /* Orange GRB at nominal brightness: G=8, R=32, B=0. */
+    const uint8_t orange[]={0xef,0xef,0xe8,0xef, 0xef,0xe8,0xef,0xef, 0xef,0xef,0xef,0xef};
+    assert(!memcmp(active+STATUS_LED_DECODING*sizeof(orange),orange,sizeof(orange)));
     puts("PASS LED DMA: inverted 4Mbaud setup, immutable active frame, latest pending colors, reset gap, stalled-TX abort/quarantine and tick wrap");
     return 0;
 }

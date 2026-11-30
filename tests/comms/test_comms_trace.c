@@ -45,10 +45,7 @@ int main(void)
     tx_all();
     assert(CommsSession_GetState()==APP_WORK);
 
-    uint8_t data[HANDSHAKE_STATUS_LEN+HANDSHAKE_DATA_LEN+5U]={
-        DATA_PACKET_TYPE,0x7b,sizeof(data)-3U
-    };
-    memcpy(data+3+HANDSHAKE_STATUS_LEN,close_hand+2,HANDSHAKE_DATA_LEN);
+    uint8_t data[]={DATA_PACKET_TYPE,0x7b,4,0x01,0x20,0,0};
     uint16_t crc=Handshake_Crc16(data,sizeof(data)-2U);
     data[sizeof(data)-2U]=(uint8_t)crc;
     data[sizeof(data)-1U]=(uint8_t)(crc>>8);
@@ -75,11 +72,11 @@ int main(void)
     assert(strstr(trace,"ACK_TX") && strstr(trace,"allowed=1 matches=1"));
     assert(strstr(trace,"DATA_RX") && strstr(trace,"accepted=1 action=1 wire=107B"));
     assert(strstr(trace,"PARSER") && strstr(trace,"bad_frame=1"));
-    assert(strstr(trace,"peer_valid=1 peer_state=0 peer_seq=123 led=GREEN"));
+    assert(strstr(trace,"peer_valid=1 peer_state=1 peer_seq=123 led=GREEN"));
 
     clock_ms+=50;
     data[1]=0x7c;
-    data[3]=1;
+    data[3]=0x02;
     crc=Handshake_Crc16(data,sizeof(data)-2U);
     data[sizeof(data)-2U]=(uint8_t)crc;
     data[sizeof(data)-1U]=(uint8_t)(crc>>8);
@@ -87,7 +84,7 @@ int main(void)
     drain();
     StatusLeds_Service();
     flush_trace();
-    assert(strstr(trace,"peer_valid=1 peer_state=1 peer_seq=124 led=RED"));
+    assert(strstr(trace,"peer_valid=1 peer_state=2 peer_seq=124 led=ORANGE"));
 
     step(0,true);
     for(unsigned elapsed=0;elapsed<HANDSHAKE_HB_PERIOD_MS;elapsed+=10)

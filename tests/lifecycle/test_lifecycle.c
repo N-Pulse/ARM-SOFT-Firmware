@@ -175,17 +175,6 @@ static void additional_fault_tests(void) {
     assert(!CommsSession_OnMessage(&bad,clock_ms,epoch(),&begin)); assert_stopped();
     report("incompatible protocol rejected; changed peer identity immediately stops a bound session");
 }
-static void diagnostic_tests(void) {
-    fixture(); current_task=1;
-    uint8_t p[64]; size_t n=Lifecycle_EncodeSafety(p,sizeof(p),clock_ms,MOTOR_STOP_GUARD,2,epoch(),APP_WORK_EXECUTING);
-    assert(UART4Transport_QueueSafetyPayload(p,n));
-    Motor_StopAll();
-    assert(UART4Transport_TxOnce(0)); assert(wire[2]==0x32);
-    motor_safety_event_t e; assert(MotorSafety_PeekEvent(&e));
-    assert(e.cause==MOTOR_STOP_MANUAL && e.motor_mask==255);
-    MotorSafety_ConsumeEvent(e.sequence); assert(!MotorSafety_PeekEvent(&e));
-    report("deferred safety records survive later stop epochs and preserve cause/motor context");
-}
 static void protocol_coexistence_tests(void) {
     /* Same three scalar fields that used to be mistaken for lifecycle STOP. */
     const uint8_t commission[]={0x1a,6,8,3,16,7,24,1};
@@ -203,9 +192,6 @@ static void protocol_coexistence_tests(void) {
     size_t n=Lifecycle_EncodeControl(payload,sizeof(payload),&c);
     assert(payload[0]==0x32);
     r=HandleDeviceMessage(payload,n); assert(r.type==RX_TYPE_CONTROL && r.control.command==CONTROL_STOP);
-    lifecycle_status_t st={0};
-    assert(Lifecycle_EncodeStatus(payload,sizeof(payload),&st) && payload[0]==0x2a);
-    assert(Lifecycle_EncodeSafety(payload,sizeof(payload),1,2,3,4,5) && payload[0]==0x32);
     assert(Lifecycle_EncodeProbe(payload,sizeof(payload),&c) && payload[0]==0x3a);
     assert(Lifecycle_EncodeHello(payload,sizeof(payload)) && payload[0]==0x42);
     ready(); uint8_t framed_stop[]={0xaa,2,0x22,0};
@@ -215,7 +201,7 @@ static void protocol_coexistence_tests(void) {
     report("legacy Commission/Stop/Diagnostic keep tags 3/4/5; lifecycle uses distinct tags; legacy STOP remains immediate");
 }
 int lifecycle_regression_suite(void) {
-    setbuf(stdout,NULL); scenarios=0; decoder_tests(); workflow_tests(); stop_priority_tests(); fault_tests(); watchdog_tests(); return_and_settle_tests(); additional_fault_tests(); diagnostic_tests(); protocol_coexistence_tests();
+    setbuf(stdout,NULL); scenarios=0; decoder_tests(); workflow_tests(); stop_priority_tests(); fault_tests(); watchdog_tests(); return_and_settle_tests(); additional_fault_tests(); protocol_coexistence_tests();
     printf("Lifecycle: %u scenarios passed\n",scenarios); return 0;
 }
 

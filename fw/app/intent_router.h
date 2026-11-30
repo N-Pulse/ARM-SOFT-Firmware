@@ -5,7 +5,7 @@
 #include <stdbool.h>
 
 /**
- * @brief Intent IDs mapped to the Protobuf Action enumeration.
+ * @brief Internal intent IDs. The first ACTION_COUNT IDs match Protobuf.
  */
 typedef enum {
     ACTION_OPEN_HAND      = 0,
@@ -28,6 +28,7 @@ typedef enum {
     ACTION_GRASPING       = 17,
     ACTION_PINCHING       = 18,
     ACTION_COUNT         = 19,
+    ACTION_REST          = ACTION_COUNT,
     ACTION_UNKNOWN        = 99 // Used for safety stops/timeouts
 } intent_id_t;
 

@@ -53,7 +53,7 @@ void StatusLeds_BoardInit(void)
 }
 void StatusLeds_BoardWrite(status_led_id_t led,status_led_color_t color)
 {
-    if((unsigned)led>=STATUS_LED_COUNT || (unsigned)color>STATUS_LED_OFF) return;
+    if((unsigned)led>=STATUS_LED_COUNT || (unsigned)color>STATUS_LED_ORANGE) return;
     if(desired[led]!=color) { desired[led]=color; dirty=true; }
 }
 void StatusLeds_BoardService(void)

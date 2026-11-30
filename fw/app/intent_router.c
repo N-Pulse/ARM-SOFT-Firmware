@@ -47,6 +47,7 @@ bool IntentRouter_Handle(const intent_t *intent)
     bool ok=true;
     switch (intent->id)
     {
+        case ACTION_REST:           ok=apply_full_pose(MOTOR_POSE_NEUTRAL, intent->epoch); break;
         case ACTION_OPEN_HAND:      ok=apply_full_pose(MOTOR_POSE_OPEN, intent->epoch); break;
         case ACTION_CLOSE_HAND:     ok=apply_full_pose(MOTOR_POSE_CLOSED, intent->epoch); break;
         case ACTION_PINCH:          ok=apply_full_pose(MOTOR_POSE_PINCH, intent->epoch); break;

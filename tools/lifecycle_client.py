@@ -1,6 +1,6 @@
 """UART4 HW lifecycle client. Requires pyserial only; no port opens on import.
 
-Protobuf encode/decode helpers retain wire compatibility for regression tests.
+Historical Protobuf helpers are retained for regression tests of old captures.
 The CLI delegates to the current SYNC/HELLO/DATA link; no remote controls are sent.
 """
 import argparse

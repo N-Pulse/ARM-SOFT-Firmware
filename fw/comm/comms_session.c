@@ -19,10 +19,10 @@ static uint32_t heartbeat_ms(void) {
 }
 app_state_t CommsSession_StateLocked(void) { return (app_state_t)status.state; }
 void CommsSession_StateLockedSet(app_state_t s) {
-    if(status.state!=(uint32_t)s) { status.state=s; ++status.revision; }
+    status.state=s;
 }
 static void report_locked(app_result_t r,uint32_t id,uint32_t detail) {
-    status.result=r; status.request_id=id; status.detail=detail; ++status.revision;
+    status.result=r; status.request_id=id; status.detail=detail;
 }
 void CommsSession_Report(app_result_t r,uint32_t id,uint32_t detail) {
     uint32_t k=Motor_Lock(); report_locked(r,id,detail); Motor_Unlock(k);
@@ -40,7 +40,7 @@ void CommsSession_Init(bool hw) {
     current_intent=ACTION_UNKNOWN;
     memset(&diag,0,sizeof(diag)); memset(&status,0,sizeof(status));
     memset(&peer_status,0,sizeof(peer_status));
-    status.state=APP_INIT_HANDSHAKE; status.revision=1; Motor_Unlock(k);
+    status.state=APP_INIT_HANDSHAKE; Motor_Unlock(k);
 }
 void CommsSession_OnStopLocked(void) {
     have_intent=false;
@@ -149,7 +149,7 @@ bool CommsSession_OnMessage(const rx_result_t *msg,uint32_t ms,uint32_t epoch,bo
     CommsSession_PollLocked(HAL_GetTick());
     bool result=false;
     if(!N_PULSE_HW_SINGLE_MOTOR_TEST && msg->type==RX_TYPE_ACTION &&
-            msg->data.action_id<ACTION_COUNT && fresh(HAL_GetTick()) &&
+            msg->data.action_id<=ACTION_REST && fresh(HAL_GetTick()) &&
             MotorSafety_CanArmLocked() && status.state==APP_WORK) {
         intent_id_t id=(intent_id_t)msg->data.action_id;
         if(have_intent && id==current_intent) {
@@ -163,7 +163,7 @@ bool CommsSession_OnMessage(const rx_result_t *msg,uint32_t ms,uint32_t epoch,bo
                 ++diag.rejected; Motor_Unlock(k); return false;
             }
             have_intent=true; current_intent=id; intent_started_ms=HAL_GetTick();
-            ++diag.applied; ++diag.accepted; ++status.action_sequence; ++status.revision;
+            ++diag.applied; ++diag.accepted; ++status.action_sequence;
             result=true;
         }
     } else { ++diag.rejected; report_locked(APP_RESULT_WRONG_STATE,0,msg->type); }

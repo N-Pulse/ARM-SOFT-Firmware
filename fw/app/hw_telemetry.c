@@ -1,7 +1,8 @@
 #include "hw_telemetry.h"
-#ifndef MOTOR_BACKEND_SIM
-#include "hw_commission.h"
+#include "motor_control.h"
 #include "hw_test_config.h"
+#if !defined(MOTOR_BACKEND_SIM) && N_PULSE_HW_SINGLE_MOTOR_TEST
+#include "hw_commission.h"
 #include "encoder_bsp.h"
 #include "motor_safety.h"
 #include "motor_lock.h"
@@ -14,9 +15,7 @@
 static motor_id_t selected = (motor_id_t)N_PULSE_HW_TEST_MOTOR;
 void HWTelemetry_Select(uint32_t motor) {
     if (motor >= MOTOR_COUNT) return;
-#if N_PULSE_HW_SINGLE_MOTOR_TEST
     if (motor != N_PULSE_HW_TEST_MOTOR) return;
-#endif
     uint32_t key=Motor_Lock(); selected=(motor_id_t)motor; Motor_Unlock(key);
 }
 void HWTelemetry_Reply(uint32_t request, uint32_t result) {
@@ -34,7 +33,7 @@ void HWTelemetry_Service(void) {
     d.epoch=MotorSafety_EpochLocked(); d.faults=MotorSafety_GetStopCauses();
     d.flags=(m.enabled?1U:0U) | (Motor_DRV8848_IsArmed()?2U:0U) |
         ((valid && m.feedback_valid && (uint32_t)(d.timestamp_ms-m.feedback_ms)<=100U)?4U:0U) |
-        (Encoder_BSP_IsCalibrated(selected)?8U:0U) | (N_PULSE_HW_SINGLE_MOTOR_TEST?16U:0U) |
+        (Encoder_BSP_IsCalibrated(selected)?8U:0U) | 16U |
         (HWCommission_Configured()?32U:0U);
     d.raw_count=e.raw_count; d.encoder_rad=valid?e.position_rad:NAN; d.velocity_rad_s=valid?e.velocity_rad_s:NAN;
     d.target_rad=m.target_position; d.reference_rad=m.reference_position; d.pwm_percent=m.output_pwm;

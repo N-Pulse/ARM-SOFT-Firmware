@@ -40,8 +40,6 @@ def main():
     control=ROOT/'fw/motors/motor_control'; comm=ROOT/'fw/comm'
     sources=[control/(s+'.c') for s in ('motor_control','motor_safety','motor_guard','motor_feedback','drv8848','motor_outputs','motor_pid','motor_pid_config')]
     sources += [comm/(s+'.c') for s in ('comm','comms_parser','data_protocol','handshake_protocol','haptics','comms_session','uart4_transport','board_uart_compat','lifecycle_protocol')]
-    if not commissioning:
-        flags+=['-DHANDSHAKE_STATUS_LEN=2','-DHANDSHAKE_DATA_LEN=6']
     if mode=='--comms-trace':
         flags+=['-DN_PULSE_COMMS_TEST=1']
         sources += [ROOT/'tests/comms/comms_trace.c']

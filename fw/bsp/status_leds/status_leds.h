@@ -9,7 +9,7 @@
 typedef enum { STATUS_LED_CONTROLLER = BOARD_LED_ARM_INDEX,
     STATUS_LED_HAPTICS = BOARD_LED_HAPTICS_INDEX,
     STATUS_LED_DECODING = BOARD_LED_EMG_INDEX, STATUS_LED_COUNT = 3 } status_led_id_t;
-typedef enum { STATUS_LED_RED, STATUS_LED_GREEN, STATUS_LED_OFF } status_led_color_t;
+typedef enum { STATUS_LED_RED, STATUS_LED_GREEN, STATUS_LED_OFF, STATUS_LED_ORANGE } status_led_color_t;
 typedef struct {
     status_led_color_t color[STATUS_LED_COUNT];
     uint32_t timestamp_ms;

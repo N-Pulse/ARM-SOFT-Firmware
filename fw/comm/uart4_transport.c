@@ -22,7 +22,7 @@ __attribute__((weak)) bool HapticsUART2_Error(UART_HandleTypeDef *uart) { (void)
 #endif
 
 typedef struct {
-    uint16_t length; uint32_t epoch; bool safety_record;
+    uint16_t length; uint32_t epoch;
     bool handshake_reply, handshake_matches;
     uint32_t handshake_generation;
 #ifdef MOTOR_BACKEND_SIM
@@ -200,13 +200,6 @@ bool UART4Transport_QueuePayload(const uint8_t *payload, size_t length)
     memcpy(frame + 2U, payload, length);
     return UART4Transport_QueueFrame(frame, length + 2U);
 }
-bool UART4Transport_QueueSafetyPayload(const uint8_t *payload,size_t length) {
-    if(!payload || !length || length>COMMS_PAYLOAD_MAX || !tx_queue || __get_PRIMASK() || __get_IPSR()) return false;
-    tx_frame_t frame={.length=(uint16_t)(length+2),.safety_record=true};
-    frame.bytes[0]=0xaa; frame.bytes[1]=(uint8_t)length; memcpy(frame.bytes+2,payload,length);
-    bool ok=xQueueSend(tx_queue,&frame,0)==pdPASS;
-    uint32_t k=Motor_Lock(); if(ok) ++diag.tx_queued; else ++diag.tx_full; Motor_Unlock(k); return ok;
-}
 #ifdef MOTOR_BACKEND_SIM
 void UART4Transport_DiscardSimOutputLocked(void) { sim_pending[0]=false; }
 bool UART4Transport_QueueSimFrame(const uint8_t *bytes,size_t size,uint32_t epoch,uint32_t ms,uint8_t slot)
@@ -248,8 +241,8 @@ bool UART4Transport_TxOnce(TickType_t wait)
     /* RTOS operations precede commitment and remain outside PRIMASK. */
     ulTaskNotifyTake(pdTRUE, 0U);
     uint32_t key = Motor_Lock();
-    if (!transmitting.safety_record && (transmitting.epoch != MotorSafety_EpochLocked() ||
-        transmitting.handshake_generation != CommsSession_HandshakeGenerationLocked())) {
+    if (transmitting.epoch != MotorSafety_EpochLocked() ||
+        transmitting.handshake_generation != CommsSession_HandshakeGenerationLocked()) {
         ++diag.tx_stale;
         Motor_Unlock(key);
         return false;

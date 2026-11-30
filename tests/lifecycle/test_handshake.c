@@ -23,8 +23,7 @@ static void tx_all(void) {
 }
 static void make_hello(uint8_t *f,uint8_t seq,unsigned mismatch) {
     f[0]=1; f[1]=seq; f[2]=6;
-    f[3]=HANDSHAKE_PROTO_VER; f[4]=HANDSHAKE_STATUS_LEN;
-    f[5]=HANDSHAKE_DATA_LEN; f[6]=HANDSHAKE_HB_PERIOD_MS;
+    f[3]=0x01; f[4]=0x08; f[5]=0x08; f[6]=0xa0;
     if(mismatch<4) f[3+mismatch]^=0x55;
     uint16_t crc=Handshake_Crc16(f,7); f[7]=(uint8_t)crc; f[8]=(uint8_t)(crc>>8);
 }
@@ -52,8 +51,7 @@ static void reply_case(unsigned mismatch) {
     reset_motor(); assert(CommsSession_GetState()==APP_INIT_HANDSHAKE);
     tx_all(); assert(CommsSession_HasSession());
     assert(wire_size==9 && wire[0]==(mismatch<4 ? 3 : 2) && wire[1]==0xa7 && wire[2]==6);
-    assert(wire[3]==HANDSHAKE_PROTO_VER && wire[4]==HANDSHAKE_STATUS_LEN &&
-           wire[5]==HANDSHAKE_DATA_LEN && wire[6]==HANDSHAKE_HB_PERIOD_MS);
+    assert(wire[3]==0x01 && wire[4]==0x08 && wire[5]==0x08 && wire[6]==0xa0);
     assert(((uint16_t)wire[7]|((uint16_t)wire[8]<<8))==Handshake_Crc16(wire,7));
     reset_motor(); assert(CommsSession_GetState()==APP_WORK);
     inject(close_hand,sizeof(close_hand)); drain();

@@ -53,11 +53,3 @@ size_t Lifecycle_EncodeProbe(uint8_t *p,size_t n,const lifecycle_control_t *c) {
 size_t Lifecycle_EncodeHello(uint8_t *p,size_t n) {
     uint32_t v[]={1,1,1}; return envelope(p,n,LIFECYCLE_HELLO_FIELD,v,3);
 }
-size_t Lifecycle_EncodeStatus(uint8_t *p,size_t n,const lifecycle_status_t *s) {
-    if(!s) return 0;
-    uint32_t v[]={s->state,s->result,s->request_id,s->queue_depth,s->dropped,s->causes,
-                  s->action_sequence,s->action_done,s->detail}; return envelope(p,n,LIFECYCLE_STATUS_FIELD,v,9);
-}
-size_t Lifecycle_EncodeSafety(uint8_t *p,size_t n,uint32_t ms,uint32_t cause,uint32_t mask,uint32_t epoch,uint32_t state) {
-    uint32_t v[]={ms,cause,mask,epoch,state}; return envelope(p,n,LIFECYCLE_SAFETY_FIELD,v,5);
-}

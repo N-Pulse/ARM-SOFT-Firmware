@@ -6,8 +6,6 @@
 /* Wire field numbers: legacy commissioning fields are never reused. */
 enum {
     LIFECYCLE_DEVICE_CONTROL_FIELD=6,
-    LIFECYCLE_STATUS_FIELD=5,
-    LIFECYCLE_SAFETY_FIELD=6,
     LIFECYCLE_PROBE_FIELD=7,
     LIFECYCLE_HELLO_FIELD=8
 };
@@ -29,10 +27,9 @@ typedef enum {
 } app_result_t;
 typedef struct { uint32_t command, request_id, peer_id; } lifecycle_control_t;
 typedef struct {
-    /* queue_depth/dropped/action_done retain their wire fields for compatibility;
-     * there is no intent queue or action-completion tracking. */
+    /* Local snapshot. queue_depth, dropped and action_done are always zero. */
     uint32_t state, result, request_id, queue_depth, dropped, causes,
-             action_sequence, action_done, detail, revision;
+             action_sequence, action_done, detail;
 } lifecycle_status_t;
 /* -1 invalid, 0 legacy Hello/Data/Commission/Stop/Diagnostic envelope, 1 Control envelope.
  * Reject ambiguous/mixed oneofs and noncanonical varints. */
@@ -43,9 +40,6 @@ int Lifecycle_DecodeDevice(const uint8_t *, size_t, lifecycle_control_t *);
 size_t Lifecycle_EncodeControl(uint8_t *, size_t, const lifecycle_control_t *);
 size_t Lifecycle_EncodeProbe(uint8_t *, size_t, const lifecycle_control_t *);
 size_t Lifecycle_EncodeHello(uint8_t *, size_t);
-size_t Lifecycle_EncodeStatus(uint8_t *, size_t, const lifecycle_status_t *);
-size_t Lifecycle_EncodeSafety(uint8_t *, size_t, uint32_t ms, uint32_t cause,
-                              uint32_t mask, uint32_t epoch, uint32_t state);
 #ifdef __cplusplus
 }
 #endif

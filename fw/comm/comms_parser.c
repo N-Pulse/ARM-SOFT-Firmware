@@ -35,12 +35,11 @@ void CommsParser_Feed(comms_parser_t *p, uint8_t byte, uint32_t ms,
         if(p->bytes[0]==DATA_PACKET_TYPE) {
             if(p->used<3U) break;
             size_t length=p->bytes[2];
-            if(length<2U || length>COMMS_PAYLOAD_MAX+2U) {
+            if(length!=DATA_FRAME_SIZE-3U) {
                 ++p->invalid_lengths; consume(p,1U); continue;
             }
             if(p->used<length+3U) break;
-            const uint8_t *data; size_t data_length;
-            if(Data_Decode(p->bytes,length+3U,&data,&data_length)) {
+            if(Data_ValidateFrame(p->bytes,length+3U)) {
                 callback(p->bytes,length+3U,p->last_ms,p->epoch,context);
                 consume(p,length+3U);
             } else { ++p->invalid_frames; consume(p,1U); }

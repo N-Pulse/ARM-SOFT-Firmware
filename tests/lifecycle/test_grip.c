@@ -7,9 +7,10 @@ static unsigned current_action;
 static uint32_t selected(void) { uint32_t s; Motor_GetGripMasks(&s,NULL); return s; }
 static uint32_t contacted(void) { uint32_t s; Motor_GetGripMasks(NULL,&s); return s; }
 static void action(unsigned id) {
-    uint8_t f[]={0x10,1,10,0,0,0x12,4,0x0a,2,8,(uint8_t)id,0,0};
-    uint16_t crc=Handshake_Crc16(f,sizeof(f)-2); f[11]=(uint8_t)crc; f[12]=(uint8_t)(crc>>8);
-    inject(f,sizeof(f)); drain(); tx_all(); current_action=id;
+    /* Exercise internal grip intents beyond the six UART action codes. */
+    rx_result_t result={.type=RX_TYPE_ACTION,.data.action_id=id};
+    CommsSession_OnMessage(&result,clock_ms,epoch(),NULL);
+    current_action=id;
 }
 static void work(void) {
     boot_to_handshake(); uint8_t h[9]; make_hello(h,1,4); inject(h,9); drain(); tx_all();

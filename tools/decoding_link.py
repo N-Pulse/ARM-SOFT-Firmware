@@ -8,18 +8,19 @@ import argparse
 import binascii
 import time
 
-from intent_actions import ACTION_COUNT
 SYNC=bytes.fromhex('000001dcbd')
+# Keep the existing CLI action IDs and assign Rest the next unused ID.
+CLASS_BY_ACTION={0: 0x40, 1: 0x20, 2: 0x06, 3: 0x08, 4: 0x10, 19: 0x80}
 
 @dataclass(frozen=True)
 class Parameters:
     proto_ver: int = 1
-    status_len: int = 2
-    data_len: int = 6
-    hb_period_ms: int = 100
+    status_len: int = 8
+    data_len: int = 8
+    hb_period_ms: int = 160
     def wire(self):
         values=(self.proto_ver,self.status_len,self.data_len,self.hb_period_ms)
-        if any(not 0<=x<=255 for x in values) or not self.hb_period_ms or self.status_len+self.data_len>128:
+        if any(not 0<=x<=255 for x in values) or not self.hb_period_ms:
             raise ValueError('Invalid one-byte handshake parameters')
         return bytes(values)
 
@@ -29,18 +30,15 @@ def packet(kind,sequence,payload):
     head=bytes((kind,sequence&255,len(payload)+2))+bytes(payload)
     return head+crc16(head).to_bytes(2,'little')
 def hello_frame(sequence,parameters): return packet(1,sequence,parameters.wire())
-def data_frame(action,sequence,parameters,state=0):
+def data_frame(action,sequence,parameters,state=1):
     parameters.wire()
-    if action not in range(ACTION_COUNT): raise ValueError('Unknown action')
-    if parameters.data_len!=6:
-        raise ValueError('Firmware data_len must be configured to 6 for the explicit-action protobuf codec')
-    status=bytes([state])+bytes(parameters.status_len-1) if parameters.status_len else b''
-    # Explicit proto3 zero encoding keeps every action vector six bytes long.
-    vector=bytes((0x12,4,0x0a,2,8,action))
-    return packet(0x10,sequence,status+vector)
+    if action not in CLASS_BY_ACTION: raise ValueError('Unknown action')
+    if (parameters.status_len,parameters.data_len)!=(8,8):
+        raise ValueError('Status and Class Vector must each be 8 bits')
+    return packet(0x10,sequence,bytes((state,CLASS_BY_ACTION[action])))
 
 class Parser:
-    """Bounded raw-handshake and legacy diagnostic stream parser."""
+    """Bounded stream parser for SYNC and handshake replies."""
     def __init__(self): self.data=bytearray(); self.stamps=[]
     def feed(self,data,now):
         if self.stamps and (now-self.stamps[-1]>.1 or now-self.stamps[0]>.1):
@@ -51,18 +49,13 @@ class Parser:
             del self.data[:n]; del self.stamps[:n]
         while self.data:
             kind=self.data[0]
-            if kind not in (0,2,3,0xaa): consume(1); continue
-            if kind==0xaa:
-                if len(self.data)<2: break
-                n=self.data[1]+2
-                if not 3<=n<=130: consume(1); continue
-            else:
-                if len(self.data)<3: break
-                n=5 if kind==0 else 9
-                if self.data[2]!=(1 if kind==0 else 6): consume(1); continue
+            if kind not in (0,2,3): consume(1); continue
+            if len(self.data)<3: break
+            n=5 if kind==0 else 9
+            if self.data[2]!=(1 if kind==0 else 6): consume(1); continue
             if len(self.data)<n: break
             f=bytes(self.data[:n])
-            valid=(f==SYNC if kind==0 else kind==0xaa or int.from_bytes(f[-2:],'little')==crc16(f[:-2]))
+            valid=(f==SYNC if kind==0 else int.from_bytes(f[-2:],'little')==crc16(f[:-2]))
             if valid: frames.append(f); consume(n)
             else: consume(1)
         return frames
@@ -70,7 +63,7 @@ class Parser:
 class Peer:
     def __init__(self,parameters=None,action=None,period_ms=30):
         self.parameters=parameters or Parameters(); self.parameters.wire()
-        if action is not None and action not in range(ACTION_COUNT): raise ValueError('Unknown action')
+        if action is not None and action not in CLASS_BY_ACTION: raise ValueError('Unknown action')
         if period_ms<=0: raise ValueError('Positive DATA period required')
         self.action=action; self.period_ms=period_ms; self.active=False
         self.sequence=0; self.hello_sequence=0; self.next_send=0; self.waiting=False
@@ -95,10 +88,13 @@ def main():
     import serial
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--port',required=True); ap.add_argument('--duration',type=float,default=30)
-    ap.add_argument('--action',type=int,choices=range(ACTION_COUNT))
+    ap.add_argument('--action',type=int,choices=CLASS_BY_ACTION,
+                    help='0 open, 1 close, 2 pinch, 3 wrist right, 4 wrist left, 19 rest')
     ap.add_argument('--period-ms',type=int,default=30)
-    ap.add_argument('--proto-ver',type=int,default=1); ap.add_argument('--status-len',type=int,default=2)
-    ap.add_argument('--data-len',type=int,default=6); ap.add_argument('--hb-period-ms',type=int,default=100)
+    ap.add_argument('--proto-ver',type=int,default=1)
+    ap.add_argument('--status-len',type=int,default=8,help='HELLO Status width in bits')
+    ap.add_argument('--data-len',type=int,default=8,help='HELLO Class Vector width in bits')
+    ap.add_argument('--hb-period-ms',type=int,default=160)
     args=ap.parse_args()
     if args.duration<=0: ap.error('Positive duration required')
     try: peer=Peer(Parameters(args.proto_ver,args.status_len,args.data_len,args.hb_period_ms),args.action,args.period_ms)
@@ -113,10 +109,6 @@ def main():
             for frame in parser.feed(port.read(min(port.in_waiting or 1,256)),now):
                 send(peer.receive(frame,now))
                 if frame[0] in (2,3): print('ACK' if frame[0]==2 else 'NACK',peer.parameters,flush=True)
-                elif frame[0]==0xaa:
-                    from lifecycle_client import decode,describe
-                    try: print(describe(*decode(frame[2:])),flush=True)
-                    except ValueError: pass
             try: send(peer.service(time.monotonic()))
             except ValueError as error: raise SystemExit(str(error)) from error
 if __name__=='__main__': main()

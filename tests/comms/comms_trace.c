@@ -61,8 +61,8 @@ static size_t format_record(char *line,size_t capacity,const trace_record_t *rec
         break;
     case COMMS_TRACE_DATA_RX:
         used=snprintf(line,capacity,
-            "DATA_RX ms=%lu seq=%u len=%u status_len=%u data_len=%u decoded_type=%u status_saved=%u accepted=%u",
-            (unsigned long)e.ms,f[1],f[2],HANDSHAKE_STATUS_LEN,HANDSHAKE_DATA_LEN,
+            "DATA_RX ms=%lu seq=%u len=%u status=%u class=0x%02X decoded_type=%u status_saved=%u accepted=%u",
+            (unsigned long)e.ms,f[1],f[2],f[3],f[4],
             e.data.type,e.data.status_saved,e.data.accepted);
         if(e.data.type==RX_TYPE_ACTION && used>=0 && (size_t)used<capacity) {
             int extra=snprintf(line+used,capacity-(size_t)used," action=%lu",(unsigned long)e.data.action);
@@ -99,6 +99,10 @@ static size_t format_record(char *line,size_t capacity,const trace_record_t *rec
 
 static size_t format_snapshot(char *line,size_t capacity)
 {
+    static const char *const color_name[]={
+        [STATUS_LED_RED]="RED", [STATUS_LED_GREEN]="GREEN",
+        [STATUS_LED_ORANGE]="ORANGE", [STATUS_LED_OFF]="OFF"
+    };
     static uint32_t last_poll, last_causes;
     static bool initialized, last_valid;
     static uint8_t last_state;
@@ -124,7 +128,7 @@ static size_t format_snapshot(char *line,size_t capacity)
     return (size_t)snprintf(line,capacity,
         "STATUS ms=%lu peer_valid=%u peer_state=%u peer_seq=%u led=%s led_ms=%lu app_state=%u stop_causes=0x%lX link_stop=%u\r\n",
         (unsigned long)now,peer.valid,peer.state,peer.sequence,
-        color==STATUS_LED_GREEN ? "GREEN" : (color==STATUS_LED_RED ? "RED" : "OFF"),
+        color_name[color],
         (unsigned long)leds.timestamp_ms,(unsigned)CommsSession_GetState(),
         (unsigned long)causes,(causes&MOTOR_STOP_LINK)!=0U);
 }

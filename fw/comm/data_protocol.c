@@ -1,19 +1,24 @@
 #include "data_protocol.h"
-#include "handshake_config.h"
 #include "handshake_protocol.h"
-#include "comms_config.h"
-#if HANDSHAKE_STATUS_LEN + HANDSHAKE_DATA_LEN > COMMS_PAYLOAD_MAX || HANDSHAKE_STATUS_LEN + HANDSHAKE_DATA_LEN + 2U > 255U
-#error DATA fields exceed the frame capacity
-#endif
 
-bool Data_Decode(const uint8_t *f,size_t n,const uint8_t **data,size_t *length)
+bool Data_ValidateFrame(const uint8_t *frame,size_t length)
 {
-    const size_t payload=HANDSHAKE_STATUS_LEN+HANDSHAKE_DATA_LEN;
-    if(!f || !data || !length || n!=payload+5U ||
-       f[0]!=DATA_PACKET_TYPE || f[2]!=payload+2U || payload>COMMS_PAYLOAD_MAX)
+    if(!frame || length!=DATA_FRAME_SIZE || frame[0]!=DATA_PACKET_TYPE ||
+       frame[2]!=length-3U)
         return false;
-    uint16_t crc=(uint16_t)f[n-2U]|((uint16_t)f[n-1U]<<8U);
-    if(crc!=Handshake_Crc16(f,n-2U)) return false;
-    *data=f+3U+HANDSHAKE_STATUS_LEN; *length=HANDSHAKE_DATA_LEN;
-    return true;
+    uint16_t crc=(uint16_t)frame[length-2U]|((uint16_t)frame[length-1U]<<8U);
+    return crc==Handshake_Crc16(frame,length-2U);
+}
+
+intent_id_t Data_DecodeAction(uint8_t class_vector)
+{
+    switch(class_vector) {
+    case 0x80: return ACTION_REST;
+    case 0x40: return ACTION_OPEN_HAND;
+    case 0x20: return ACTION_CLOSE_HAND;
+    case 0x10: return ACTION_ROTATE_WRIST_L;
+    case 0x08: return ACTION_ROTATE_WRIST_R;
+    case 0x06: return ACTION_PINCH;
+    default:   return ACTION_UNKNOWN;
+    }
 }

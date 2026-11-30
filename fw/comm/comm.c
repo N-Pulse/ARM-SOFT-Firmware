@@ -28,8 +28,8 @@ static comms_parser_t parser;
 #endif
 static uint32_t current_generation;
 #ifndef MOTOR_BACKEND_SIM
-static uint32_t last_status_ms, last_sync_ms, sent_revision;
-static bool have_sent_status, sync_sent;
+static uint32_t last_sync_ms;
+static bool sync_sent;
 static uint8_t pending_reply[HANDSHAKE_HELLO_SIZE];
 static bool reply_pending, reply_queued, reply_matches;
 static uint32_t reply_epoch, current_handshake_generation;
@@ -45,10 +45,10 @@ static bool sync_handshake_generation(void) {
     }
     return false;
 }
-static void service_lifecycle(void) {
+static void service_handshake(void) {
     sync_handshake_generation();
     if(N_PULSE_HW_SINGLE_MOTOR_TEST) return; /* Commissioning retains its independent monitor. */
-    uint8_t payload[96]; uint32_t now=HAL_GetTick();
+    uint32_t now=HAL_GetTick();
     if(!CommsSession_HasSession()) {
         uint32_t key=Motor_Lock();
         uint32_t epoch=MotorSafety_EpochLocked();
@@ -71,27 +71,13 @@ static void service_lifecycle(void) {
         return;
     }
     reply_pending=reply_queued=false;
-    /* One safety record per iteration, only removed after a successful offer. */
-    motor_safety_event_t event;
-    if(MotorSafety_PeekEvent(&event)) {
-        size_t n=Lifecycle_EncodeSafety(payload,sizeof(payload),event.ms,event.cause,
-                                        event.motor_mask,event.epoch,event.state);
-        if(n && UART4Transport_QueueSafetyPayload(payload,n)) MotorSafety_ConsumeEvent(event.sequence);
-    }
-    lifecycle_status_t status; CommsSession_GetStatus(&status);
-    if(!have_sent_status || (status.revision!=sent_revision && (uint32_t)(now-last_status_ms)>=100U) || (uint32_t)(now-last_status_ms)>=1000U) {
-        size_t n=Lifecycle_EncodeStatus(payload,sizeof(payload),&status);
-        if(n && UART4Transport_QueuePayload(payload,n)) {
-            sent_revision=status.revision; last_status_ms=now; have_sent_status=true;
-        }
-    }
 }
 #endif
 
 void Comms_Init(void)
 {
 #ifndef MOTOR_BACKEND_SIM
-    last_status_ms=last_sync_ms=sent_revision=0; have_sent_status=sync_sent=false;
+    last_sync_ms=0; sync_sent=false;
     current_generation=0;
     reply_pending=reply_queued=false; reply_epoch=current_handshake_generation=0;
 #endif
@@ -132,19 +118,23 @@ static bool frame_received(const uint8_t *bytes, size_t length, uint32_t ms,
     bool status_saved=false;
     bool accepted=false;
 #endif
+    rx_result_t result = {0};
     if(data_packet) {
-        const uint8_t *data; size_t data_length;
-        if(!Data_Decode(bytes,length,&data,&data_length)) return false;
+        if(!Data_ValidateFrame(bytes,length)) return false;
         uint32_t key=Motor_Lock();
         if(UART4Transport_RxGenerationMatches(current_generation)) {
 #if N_PULSE_COMMS_TEST
             status_saved=
 #endif
-            CommsSession_RecordPeerStatusLocked(bytes+3U,HANDSHAKE_STATUS_LEN,bytes[1],ms,
+            CommsSession_RecordPeerStatusLocked(bytes+DATA_STATUS_OFFSET,1U,bytes[1],ms,
                 epoch,current_handshake_generation);
         }
         Motor_Unlock(key);
-        bytes=data; length=data_length;
+        intent_id_t action=Data_DecodeAction(bytes[DATA_CLASS_OFFSET]);
+        if(action!=ACTION_UNKNOWN) {
+            result.type=RX_TYPE_ACTION;
+            result.data.action_id=action;
+        }
     }
     if(!data_packet && length==HANDSHAKE_HELLO_SIZE && bytes[0]==HANDSHAKE_HELLO) {
         bool matches;
@@ -174,11 +164,10 @@ static bool frame_received(const uint8_t *bytes, size_t length, uint32_t ms,
         return true;
     }
 #if !N_PULSE_HW_SINGLE_MOTOR_TEST
-    /* Production intents must carry the new DATA length/CRC envelope. Legacy
-     * AA/protobuf actions would otherwise bypass the negotiated integrity check. */
     if(!data_packet) return true;
+#else
+    if(!data_packet) result=HandleDeviceMessage(bytes,length);
 #endif
-    rx_result_t result = HandleDeviceMessage(bytes, length);
     if(data_packet && result.type!=RX_TYPE_ACTION) {
 #if N_PULSE_COMMS_TEST
         trace_data(wire,wire_length,ms,&result,status_saved,false);
@@ -241,7 +230,7 @@ void Comms_ProcessRxOnce(TickType_t wait)
     if (UART4Transport_RecoverRx()) CommsParser_Reset(&parser);
 #endif
 #ifndef MOTOR_BACKEND_SIM
-    service_lifecycle(); /* New-session SYNC precedes any newly received HELLO. */
+    service_handshake(); /* New-session SYNC precedes any newly received HELLO. */
 #endif
 #if N_PULSE_COMMS_TEST
     const comms_trace_event_t before={.parser={parser.invalid_lengths,parser.invalid_frames,parser.timeouts}};
@@ -253,7 +242,7 @@ void Comms_ProcessRxOnce(TickType_t wait)
         current_generation=event.generation;
         SimParser_Feed(&parser,event.byte,event.ms,event.epoch,frame_received,NULL);
 #else
-        if(sync_handshake_generation()) service_lifecycle();
+        if(sync_handshake_generation()) service_handshake();
         if(event.handshake_generation!=current_handshake_generation) continue;
         if(current_generation!=event.generation) CommsParser_Reset(&parser);
         current_generation = event.generation;
@@ -273,7 +262,7 @@ void Comms_ProcessRxOnce(TickType_t wait)
             .parser={parser.invalid_lengths,parser.invalid_frames,parser.timeouts}
         },NULL,0);
 #endif
-    service_lifecycle();
+    service_handshake();
 #endif
 }
 static void Comms_Task(void *unused)

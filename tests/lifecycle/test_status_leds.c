@@ -11,7 +11,7 @@ static unsigned writes[STATUS_LED_COUNT],board_inits;
 void StatusLeds_BoardInit(void) { assert(!primask); ++board_inits; }
 void StatusLeds_BoardWrite(status_led_id_t id,status_led_color_t color) {
     assert(!primask && (unsigned)id<STATUS_LED_COUNT);
-    assert(color==STATUS_LED_RED || color==STATUS_LED_GREEN);
+    assert(color==STATUS_LED_RED || color==STATUS_LED_GREEN || color==STATUS_LED_ORANGE);
     physical[id]=color; ++writes[id];
 }
 static status_led_color_t color(status_led_id_t id) {
@@ -19,10 +19,9 @@ static status_led_color_t color(status_led_id_t id) {
 }
 static void show(void) { clock_ms+=STATUS_LEDS_UPDATE_PERIOD_MS; StatusLeds_Service(); }
 static void decoder(uint8_t state,bool corrupt,bool invalid_intent) {
-    uint8_t f[]={0x10,44,10,state,0x5a,0x12,4,0x0a,2,8,1,0,0};
-    if(invalid_intent) f[10]=99;
-    uint16_t crc=Handshake_Crc16(f,sizeof(f)-2); f[11]=(uint8_t)crc; f[12]=(uint8_t)(crc>>8);
-    if(corrupt) f[12]^=1;
+    uint8_t f[]={0x10,44,4,state,invalid_intent ? 0x60 : 0x20,0,0};
+    uint16_t crc=Handshake_Crc16(f,sizeof(f)-2); f[5]=(uint8_t)crc; f[6]=(uint8_t)(crc>>8);
+    if(corrupt) f[6]^=1;
     inject(f,sizeof(f)); drain(); tx_all();
 }
 static uint8_t haptic_tx[HAPTICS_FRAME_MAX];
@@ -55,20 +54,23 @@ int main(void) {
     assert(color(STATUS_LED_CONTROLLER)==STATUS_LED_RED); /* Battery unknown. */
     puts("PASS three independent LEDs default RED; handshake without status and missing battery remain RED; board hooks run outside motor lock");
 
-    decoder(0,false,false); show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_GREEN);
+    decoder(0x01,false,false); show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_GREEN);
     comms_peer_status_t peer; CommsSession_GetPeerStatus(&peer);
-    assert(peer.valid && peer.length==2 && peer.bytes[1]==0x5a && peer.sequence==44);
-    decoder(9,false,false); show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_RED);
-    decoder(0,false,false); show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_GREEN);
-    decoder(0,false,false); decoder(1,true,false); show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_GREEN);
-    decoder(0,false,true); show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_GREEN);
-    puts("PASS decoding Status is CRC-checked and retained independently from intent; 0 GREEN/nonzero RED, corrupt packet ignored");
+    assert(peer.valid && peer.length==1 && peer.bytes[0]==0x01 && peer.sequence==44);
+    decoder(0x02,false,false); show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_ORANGE);
+    decoder(0x03,false,false); show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_RED);
+    decoder(0x01,false,false); show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_GREEN);
+    decoder(0x00,false,false); show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_RED);
+    decoder(0x02,false,false); decoder(0x03,true,false); show();
+    assert(color(STATUS_LED_DECODING)==STATUS_LED_ORANGE);
+    decoder(0x01,false,true); show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_GREEN);
+    puts("PASS decoding Status maps 01 GREEN, 02 ORANGE, 03 RED; CRC and intent independence preserved");
 
     clock_ms+=HANDSHAKE_HB_PERIOD_MS; show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_RED);
     uint32_t key=Motor_Lock(); CommsSession_PollLocked(clock_ms); Motor_Unlock(key);
     drain(); tx_all(); inject(h,sizeof(h)); drain(); tx_all(); show();
     assert(color(STATUS_LED_DECODING)==STATUS_LED_RED);
-    decoder(0,false,false); show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_GREEN);
+    decoder(0x01,false,false); show(); assert(color(STATUS_LED_DECODING)==STATUS_LED_GREEN);
     puts("PASS decoding timeout/reconnect cannot reuse previous-session GREEN status");
 
     haptic_connect(); show(); assert(color(STATUS_LED_HAPTICS)==STATUS_LED_RED);

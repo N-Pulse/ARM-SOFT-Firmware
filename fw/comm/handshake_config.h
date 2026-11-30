@@ -1,26 +1,21 @@
 #ifndef HANDSHAKE_CONFIG_H
 #define HANDSHAKE_CONFIG_H
 
-/* PLACEHOLDERS: agree these four one-byte values with the host before use.
- * They describe the expected HELLO; received values never replace them. */
+/* HELLO and ACK/NACK encode the Status and Class Vector widths in bits. */
 #ifndef HANDSHAKE_PROTO_VER
 #define HANDSHAKE_PROTO_VER 1U
 #endif
-#ifndef HANDSHAKE_STATUS_LEN
-#define HANDSHAKE_STATUS_LEN 24U
-#endif
-#ifndef HANDSHAKE_DATA_LEN
-#define HANDSHAKE_DATA_LEN 24U
-#endif
+#define HANDSHAKE_STATUS_BITS 8U
+#define HANDSHAKE_DATA_BITS 8U
 #ifndef HANDSHAKE_HB_PERIOD_MS
-#define HANDSHAKE_HB_PERIOD_MS 100U
+#define HANDSHAKE_HB_PERIOD_MS 160U
 #endif
 
 #ifndef HANDSHAKE_SYNC_PERIOD_MS
 #define HANDSHAKE_SYNC_PERIOD_MS 500U
 #endif
 
-#if HANDSHAKE_PROTO_VER > 255U || HANDSHAKE_STATUS_LEN > 255U || HANDSHAKE_DATA_LEN > 255U || HANDSHAKE_HB_PERIOD_MS > 255U
+#if HANDSHAKE_PROTO_VER > 255U || HANDSHAKE_STATUS_BITS > 255U || HANDSHAKE_DATA_BITS > 255U || HANDSHAKE_HB_PERIOD_MS > 255U
 #error HELLO parameters must fit in one byte
 #endif
 #if HANDSHAKE_HB_PERIOD_MS == 0
