@@ -5,6 +5,8 @@
 
 #define RX_SIZE 512U
 #define TX_SIZE 4096U
+#define PWM_PERIOD_COUNTS 8500U
+#define PWM_COUNTS_PER_PERCENT ((float)PWM_PERIOD_COUNTS / 100.0f)
 static volatile uint32_t rx_head, rx_tail, tx_head, tx_tail;
 static uint8_t rx_ring[RX_SIZE], tx_ring[TX_SIZE];
 static uint32_t rx_time[RX_SIZE];
@@ -98,7 +100,7 @@ void BenchHW_Init(void)
 
     __HAL_RCC_TIM4_CLK_ENABLE();
     pwm_timer.Instance = TIM4; pwm_timer.Init.Prescaler = 0;
-    pwm_timer.Init.CounterMode = TIM_COUNTERMODE_UP; pwm_timer.Init.Period = 8499U;
+    pwm_timer.Init.CounterMode = TIM_COUNTERMODE_UP; pwm_timer.Init.Period = PWM_PERIOD_COUNTS - 1U;
     pwm_timer.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
     pwm_timer.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
     if (HAL_TIM_PWM_Init(&pwm_timer) != HAL_OK) BenchHW_Fatal();
@@ -169,8 +171,10 @@ bool BenchHW_Arm(uint32_t now_ms)
 void BenchHW_SetMotor(float command)
 {
     uint32_t saved = lock();
-    if (!gate || !isfinite(command) || fabsf(command) > 25.0f) {
-        shutdown(!isfinite(command) || fabsf(command) > 25.0f ? BENCH_ASYNC_ESTOP : 0U);
+    float magnitude = fabsf(command);
+    bool invalid_command = !isfinite(magnitude) || magnitude > BENCH_HARD_PWM_LIMIT;
+    if (!gate || invalid_command) {
+        shutdown(invalid_command ? BENCH_ASYNC_ESTOP : 0U);
         unlock(saved); return;
     }
     uint32_t now = HAL_GetTick();
@@ -187,14 +191,14 @@ void BenchHW_SetMotor(float command)
     TIM4->CR1 &= ~TIM_CR1_CEN;
     GPIOC->BSRR = (GPIO_PIN_4 | GPIO_PIN_5) << 16U;
     GPIOC->BSRR = direction > 0 ? GPIO_PIN_4 : GPIO_PIN_5;
-    /* Truncate so quantization can never exceed the requested duty cap. */
-    TIM4->CCR2 = (uint32_t)(fabsf(command) * 85.0f);
+    /* Truncate fractional counts. At 100%, CCR2 = ARR + 1 keeps PWM1 active. */
+    TIM4->CCR2 = (uint32_t)(magnitude * PWM_COUNTS_PER_PERCENT);
     TIM4->EGR = TIM_EGR_UG; /* Load HAL's CCR preload while output is gated. */
     GPIOB->AFR[0] = (GPIOB->AFR[0] & ~(15U << 28U)) | (GPIO_AF2_TIM4 << 28U);
     GPIOB->MODER = (GPIOB->MODER & ~(3U << 14U)) | (2U << 14U);
     TIM4->CCER |= TIM_CCER_CC2E;
     TIM4->CR1 |= TIM_CR1_CEN;
-    applied = direction * ((float)TIM4->CCR2 / 85.0f);
+    applied = direction * ((float)TIM4->CCR2 / PWM_COUNTS_PER_PERCENT);
     last_direction = direction;
     unlock(saved);
 }

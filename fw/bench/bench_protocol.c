@@ -78,9 +78,10 @@ static void count_string(char *text, int64_t value)
 static bool snapshot(const char *type, bool config)
 {
     const bench_status_t *s = Bench_Status();
-    char packet[PACKET_SIZE], target[32], position[32], velocity[32], error[32], counts[24], zero[24];
+    char packet[PACKET_SIZE], target[32], goal[32], position[32], velocity[32], error[32], counts[24], zero[24];
     bool scaled = s->encoder.available && s->encoder.calibrated;
     number(target, sizeof target, s->target_rad, true);
+    number(goal, sizeof goal, s->goal_rad, true);
     /* Derived values can be inspected during passive calibration. They do not
      * authorize motion: feedback_valid additionally requires operator verify. */
     number(position, sizeof position, s->encoder.position_rad, scaled);
@@ -90,12 +91,12 @@ static bool snapshot(const char *type, bool config)
     count_string(zero, s->encoder.zero_counts);
     int n = snprintf(packet, sizeof packet,
         "{\"type\":\"%s\",\"t_ms\":%lu,"
-        "\"target_rad\":%s,\"position_rad\":%s,\"error_rad\":%s,\"velocity_rad_s\":%s,"
+        "\"target_rad\":%s,\"goal_rad\":%s,\"position_rad\":%s,\"error_rad\":%s,\"velocity_rad_s\":%s,"
         "\"pid_percent\":%.9g,\"pwm_percent\":%.9g,\"raw\":%lu,\"counts\":%s,"
         "\"delta\":%ld,\"direction\":%d,\"encoder_t_ms\":%lu,"
         "\"dt_s\":%.9g,\"state\":\"%s\",\"armed\":%s,\"encoder_available\":%s,"
         "\"calibrated\":%s,\"feedback_valid\":%s,\"target_reached\":%s,\"fault\":\"%s\",\"telemetry_dropped\":%lu",
-        type, (unsigned long)s->timestamp_ms, target, position, error, velocity,
+        type, (unsigned long)s->timestamp_ms, target, goal, position, error, velocity,
         (double)s->pid_output, (double)s->applied_pwm, (unsigned long)s->encoder.raw, counts,
         (long)s->encoder.delta, s->encoder.direction, (unsigned long)s->encoder.timestamp_ms,
         (double)s->dt_s, Bench_StateName(), json_bool(s->armed), json_bool(s->encoder.available),
@@ -114,7 +115,7 @@ static bool snapshot(const char *type, bool config)
             "\"integral_limit\":%.9g,\"derivative_tau_s\":%.9g,\"max_pwm_percent\":%.9g,"
             "\"position_tolerance_rad\":%.9g,\"safety_configured\":%s,\"max_count_delta\":%lu,"
             "\"stall_pwm_percent\":%.9g,\"stall_displacement_rad\":%.9g,\"stall_ms\":%lu,"
-            "\"settle_velocity_rad_s\":%.9g}}\n",
+            "\"settle_velocity_rad_s\":%.9g,\"hold_error_rad\":%.9g,\"hold_error_ms\":%lu}}\n",
             zero, json_bool(s->encoder.zeroed), json_bool(s->encoder_verified),
             json_bool(s->wiring_ack), json_bool(s->session_live),
             (unsigned long)s->calibration.ppr, (unsigned long)s->calibration.quadrature,
@@ -127,7 +128,8 @@ static bool snapshot(const char *type, bool config)
             (double)s->pid.derivative_tau_s, (double)s->pwm_limit, (double)s->tolerance_rad,
             json_bool(s->safety_configured), (unsigned long)s->safety.max_count_delta,
             (double)s->safety.stall_pwm, (double)s->safety.stall_displacement_rad,
-            (unsigned long)s->safety.stall_ms, (double)s->safety.settle_velocity_rad_s);
+            (unsigned long)s->safety.stall_ms, (double)s->safety.settle_velocity_rad_s,
+            (double)s->hold_error_rad, (unsigned long)s->hold_error_ms);
     } else n = snprintf(packet + used, sizeof packet - used, "}\n");
     if (n < 0 || (size_t)n >= sizeof packet - used) return false;
     if (config) return queue_packet(packet);
@@ -178,7 +180,7 @@ static bool parse_uint(const char *token, uint32_t *value)
 static const char *canonical_name(const char *token)
 {
     static const char *names[] = {"help", "status", "encoder", "fault", "ping", "zero", "calibrate",
-        "limits", "pid", "safety", "verify", "ack", "arm", "move", "jog", "pulse", "clear_fault",
+        "limits", "pid", "safety", "hold_limits", "verify", "ack", "arm", "move", "hold", "jog", "pulse", "clear_fault",
         "stream", "stop", "disarm", "estop"};
     for (size_t i = 0U; i < sizeof names / sizeof names[0]; ++i)
         if (strcmp(token, names[i]) == 0) return names[i];
@@ -221,7 +223,7 @@ static void command(uint32_t now_ms)
         message = ok ? "Snapshot emitted" : "Snapshot unavailable";
     } else if (strcmp(name, "help") == 0 && argc == 1U) {
         ok = true;
-        message = "status encoder ping zero calibrate limits pid safety verify encoder ack wiring arm disarm move jog pulse stop estop fault clear_fault stream on [1..20] stream off; see docs/BENCH_PROTOCOL.md";
+        message = "status encoder ping zero calibrate limits pid safety hold_limits verify encoder ack wiring arm disarm move hold RAD [SPEED ACCEL] jog pulse stop estop fault clear_fault stream on [1..20] stream off; see docs/BENCH_PROTOCOL.md";
     } else if (strcmp(name, "zero") == 0 && argc == 1U) ok = Bench_Zero();
     else if (strcmp(name, "calibrate") == 0 && argc == 6U &&
         parse_uint(argv[1], &u[0]) && parse_uint(argv[2], &u[1]) && parse_float(argv[3], &f[0]) &&
@@ -246,10 +248,16 @@ static void command(uint32_t now_ms)
         parse_uint(argv[4], &u[1]) && parse_float(argv[5], &f[2])) {
         bench_safety_config_t c = {u[0], f[0], f[1], u[1], f[2]};
         ok = Bench_SetSafety(&c);
-    } else if (strcmp(name, "verify") == 0 && argc == 2U && strcmp(argv[1], "encoder") == 0) ok = Bench_VerifyEncoder();
+    } else if (strcmp(name, "hold_limits") == 0 && argc == 3U &&
+        parse_float(argv[1], &f[0]) && parse_uint(argv[2], &u[0])) ok = Bench_SetHoldLimits(f[0], u[0]);
+    else if (strcmp(name, "verify") == 0 && argc == 2U && strcmp(argv[1], "encoder") == 0) ok = Bench_VerifyEncoder();
     else if (strcmp(name, "ack") == 0 && argc == 2U && strcmp(argv[1], "wiring") == 0) ok = Bench_AckWiring();
     else if (strcmp(name, "arm") == 0 && argc == 1U) ok = Bench_Arm(false);
     else if (strcmp(name, "move") == 0 && argc == 2U && parse_float(argv[1], &f[0])) ok = Bench_Move(f[0]);
+    else if (strcmp(name, "hold") == 0 && argc == 2U && parse_float(argv[1], &f[0])) ok = Bench_Hold(f[0]);
+    else if (strcmp(name, "hold") == 0 && argc == 4U &&
+        parse_float(argv[1], &f[0]) && parse_float(argv[2], &f[1]) && parse_float(argv[3], &f[2]))
+        ok = Bench_HoldProfile(f[0], f[1], f[2]);
     else if (strcmp(name, "jog") == 0 && argc == 2U && parse_float(argv[1], &f[0])) ok = Bench_Jog(f[0]);
     else if (strcmp(name, "pulse") == 0 && argc == 3U && parse_float(argv[1], &f[0]) && parse_uint(argv[2], &u[0])) ok = Bench_Pulse(f[0], u[0]);
     else if (strcmp(name, "clear_fault") == 0 && argc == 1U) ok = Bench_ClearFault();

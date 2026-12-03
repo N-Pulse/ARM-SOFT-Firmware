@@ -10,6 +10,7 @@ import argparse
 import csv
 from collections import deque
 from datetime import datetime, timezone
+from itertools import islice
 import json
 import math
 from pathlib import Path
@@ -21,7 +22,7 @@ import time
 FLOAT_FIELDS = ("target_rad", "position_rad", "error_rad", "velocity_rad_s",
                 "pid_percent", "pwm_percent", "dt_s")
 BOOL_FIELDS = ("armed", "encoder_available", "calibrated", "feedback_valid")
-CSV_FIELDS = ("host_utc", "host_monotonic_s", "t_ms", "target_rad", "position_rad",
+CSV_FIELDS = ("host_utc", "host_monotonic_s", "t_ms", "target_rad", "goal_rad", "position_rad",
               "error_rad", "velocity_rad_s", "pid_percent", "pwm_percent", "raw",
               "counts", "delta", "direction", "encoder_t_ms", "dt_s", "state", "armed",
               "target_reached", "encoder_available", "calibrated", "feedback_valid", "fault")
@@ -49,6 +50,8 @@ def parse_packet(line):
         for key in FLOAT_FIELDS:
             if key not in packet or (packet[key] is not None and not finite(packet[key])):
                 raise ValueError(f"invalid {key}")
+        if packet.get("goal_rad") is not None and not finite(packet["goal_rad"]):
+            raise ValueError("invalid goal_rad")
         for key in BOOL_FIELDS:
             if type(packet.get(key)) is not bool:
                 raise ValueError(f"invalid {key}")
@@ -102,15 +105,21 @@ class LineDecoder:
 
 
 class CSVRecorder:
-    def __init__(self, path):
+    def __init__(self, path, *, degrees=False):
+        self.degrees = degrees
         self.file = open(path, "w", newline="", encoding="utf-8")
-        self.writer = csv.DictWriter(self.file, fieldnames=CSV_FIELDS, extrasaction="ignore")
+        fields = CSV_FIELDS + (("target_deg", "goal_deg", "position_deg", "error_deg") if degrees else ())
+        self.writer = csv.DictWriter(self.file, fieldnames=fields, extrasaction="ignore")
         self.writer.writeheader()
         self.lock = threading.Lock()
 
     def write(self, packet):
         row = dict(packet, host_utc=datetime.now(timezone.utc).isoformat(),
                    host_monotonic_s=f"{time.monotonic():.6f}")
+        if self.degrees:
+            for field in ("target", "goal", "position", "error"):
+                radians = packet.get(f"{field}_rad")
+                row[f"{field}_deg"] = math.degrees(radians) if finite(radians) else None
         with self.lock:
             self.writer.writerow(row)
             self.file.flush()
@@ -249,15 +258,20 @@ class SerialSession:
         with self.condition:
             return (dict(self.latest) if self.latest else None, self.latest_index)
 
-    def sample_copy(self):
+    def sample_copy(self, limit=None):
         with self.condition:
+            if limit is not None:
+                samples = list(islice(reversed(self.samples), limit))
+                samples.reverse()
+                return samples
             return list(self.samples)
 
-    def close(self):
+    def close(self, *, emergency=True):
         if not self.stop_event.is_set():
             try:
-                self.emergency_stop()
-                self.command("disarm", timeout=0.3)
+                if emergency:
+                    self.emergency_stop()
+                self.command("disarm" if emergency else "stop", timeout=0.3)
             except Exception:
                 pass
         self.stop_event.set()
@@ -340,30 +354,45 @@ def read_csv(path):
         for row in csv.DictReader(handle):
             for key in FLOAT_FIELDS:
                 row[key] = float(row[key]) if row.get(key) else None
+            if "goal_rad" in row:
+                row["goal_rad"] = float(row["goal_rad"]) if row["goal_rad"] else None
             row["t_ms"] = int(row["t_ms"])
-            row["feedback_valid"] = row.get("feedback_valid", "True").lower() in ("true", "1")
+            row["feedback_valid"] = (row.get("feedback_valid", "True") or "").lower() in ("true", "1")
             result.append(row)
     return result
 
 
-def draw_samples(axes, samples):
+def draw_samples(axes, samples, *, degrees=False, start_s=0.0):
     for axis in axes:
         axis.clear()
         axis.grid(True, alpha=0.25)
     if not samples:
-        return
-    times = [0.0]
+        return []
+    times = [start_s]
     for a, b in zip(samples, samples[1:]):
         times.append(times[-1] + ((b["t_ms"] - a["t_ms"]) & 0xFFFFFFFF) / 1000.0)
-    for key, label in (("target_rad", "Target"), ("position_rad", "Measured")):
-        axes[0].plot(times, [s.get(key) for s in samples], label=label)
+
+    def values(key):
+        readings = [sample.get(key) for sample in samples]
+        if degrees and key != "pwm_percent":
+            return [math.degrees(value) if value is not None else None for value in readings]
+        return readings
+
+    labels = ("Consigne", "Mesuré") if degrees else ("Target", "Measured")
+    for key, label in zip(("target_rad", "position_rad"), labels):
+        axes[0].plot(times, values(key), label=label)
+    if degrees and any(s.get("goal_rad") is not None and s["goal_rad"] != s.get("target_rad")
+                       for s in samples):
+        axes[0].plot(times, values("goal_rad"), linestyle=":", label="Angle demandé")
     axes[0].legend(loc="best")
-    axes[0].set_ylabel("Position [rad]")
-    for axis, key, label in zip(axes[1:], ("error_rad", "pwm_percent", "velocity_rad_s"),
-                                ("Error [rad]", "Signed PWM [%]", "Velocity [rad/s]")):
-        axis.plot(times, [s.get(key) for s in samples])
+    axes[0].set_ylabel("Angle (°)" if degrees else "Position [rad]")
+    labels = (("Écart (°)", "PWM (%)", "Vitesse (°/s)") if degrees else
+              ("Error [rad]", "Signed PWM [%]", "Velocity [rad/s]"))
+    for axis, key, label in zip(axes[1:], ("error_rad", "pwm_percent", "velocity_rad_s"), labels):
+        axis.plot(times, values(key))
         axis.set_ylabel(label)
-    axes[-1].set_xlabel("Device elapsed time [s]")
+    axes[-1].set_xlabel("Temps écoulé (s)" if degrees else "Device elapsed time [s]")
+    return times
 
 
 def save_plot(samples, path):

@@ -12,6 +12,7 @@
 
 # Environnements Python locaux (ne pas committer)
 .venv/
+/recordings/
 
 # venv Python embarqué dans comm-stack (ne pas committer)
 fw/comm-stack/PyUART/venv_py/

@@ -96,9 +96,12 @@ static void startup_pwm_and_reversal(void)
     mock_tick++; BenchHW_SetMotor(-5.0f);
     assert(TIM4->CCR2 == 425U && BenchHW_AppliedPWM() == -5.0f && GPIOC->BSRR == 32U);
     BenchHW_SetMotor(0.0f); off();
-    mock_tick += 2U; BenchHW_SetMotor(25.0f);
-    assert(TIM4->CCR2 == 2125U && BenchHW_AppliedPWM() == 25.0f);
-    BenchHW_SetMotor(25.01f); off(); assert(BenchHW_TakeAsyncFault() == BENCH_ASYNC_ESTOP);
+    mock_tick += 2U; BenchHW_SetMotor(100.0f);
+    assert(TIM4->CCR2 == TIM4->ARR + 1U && BenchHW_AppliedPWM() == 100.0f);
+    BenchHW_SetMotor(-100.0f); off();
+    mock_tick += 2U; BenchHW_SetMotor(-100.0f);
+    assert(TIM4->CCR2 == TIM4->ARR + 1U && BenchHW_AppliedPWM() == -100.0f);
+    BenchHW_SetMotor(-100.01f); off(); assert(BenchHW_TakeAsyncFault() == BENCH_ASYNC_ESTOP);
     BenchHW_SetMotor(5.0f); off(); /* Taking the fault never reopens gate. */
     arm_at(2000U); drive(); BenchHW_SetMotor(NAN); off();
     assert(BenchHW_TakeAsyncFault() == BENCH_ASYNC_ESTOP);

@@ -148,11 +148,48 @@ static void test_tx_backpressure(void)
     send("status");
 }
 
+static void test_hold_protocol(void)
+{
+    prepare();
+    send("hold_limits .05 1000");
+    send("pid 1 0 0 1 0.02 100 .005");
+    assert(Bench_Status()->pwm_limit == 100.0f);
+    send("pid 1 0 0 1 0.02 100.01 .005");
+    assert(Bench_Status()->pwm_limit == 100.0f);
+    send("ack wiring");
+    send("status");
+    assert(strstr(journal, "\"hold_error_ms\":1000"));
+    assert(strstr(journal, "\"max_pwm_percent\":100"));
+    send("arm");
+    send("hold nan");
+    assert(Bench_Status()->state == BENCH_ARMED);
+    send("hold .015");
+    for (now_ms = 20U; now_ms <= 130U; now_ms += 10U) Bench_Update(raw, now_ms);
+    assert(Bench_Status()->state == BENCH_HOLDING && Bench_Status()->armed);
+    send("status");
+    assert(strstr(journal, "\"state\":\"holding\""));
+    send("stop");
+    assert(!Bench_Status()->armed && motor == 0.0f);
+    send("arm");
+    send("hold .0625 0 2");
+    assert(Bench_Status()->state == BENCH_ARMED);
+    float origin = Bench_Status()->target_rad;
+    send("hold .0625 .5 2");
+    assert(Bench_Status()->state == BENCH_MOVING);
+    assert(Bench_Status()->target_rad == origin && Bench_Status()->goal_rad == .0625f);
+    for (now_ms = 140U; now_ms <= 200U; now_ms += 10U) Bench_Update(raw, now_ms);
+    assert(Bench_Status()->target_rad > origin && Bench_Status()->target_rad < .0625f);
+    send("status");
+    assert(strstr(journal, "\"goal_rad\":0.0625"));
+    send("stop");
+}
+
 int main(void)
 {
     test_framing_and_numeric();
     test_timeout_overflow_and_control();
     test_tx_backpressure();
+    test_hold_protocol();
     assert(fwrite(journal, 1U, journal_length, stdout) == journal_length);
     return 0;
 }

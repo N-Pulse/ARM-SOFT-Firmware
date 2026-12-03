@@ -192,9 +192,9 @@ static void core_tests(void)
     ready(); assert(Bench_Move(0.1f));
     Bench_Update(1, 20); near(applied, 2, 1e-5f);
     motor_pid_config_t p = {20, 0, 0, 5, 0.02f, 0.05f};
-    assert(!Bench_SetPID(&p, 25, 0.002f)); /* Configuration is locked while armed. */
+    assert(!Bench_SetPID(&p, 100, 0.002f)); /* Configuration is locked while armed. */
     Bench_Disarm(); assert(!gate); near(applied, 0, 0);
-    assert(!Bench_SetPID(&p, 25.1f, 0.002f));
+    assert(!Bench_SetPID(&p, 100.01f, 0.002f));
     assert(!Bench_SetPID(&p, NAN, 0.002f));
     assert(!Bench_Move(0.1f));
     scenarios += 5;
@@ -286,9 +286,140 @@ static void core_tests(void)
     assert(!Bench_Arm(true)); scenarios++;
 }
 
+static void hold_tests(void)
+{
+    ready();
+    assert(!Bench_Hold(0.1f));
+    Bench_Disarm();
+    assert(Bench_SetHoldLimits(0.075f, 100));
+    assert(Bench_Arm(true));
+    assert(Bench_Hold(0.1f));
+    Bench_Update(33, 20);
+    Bench_Update(65, 30);
+    for (uint32_t t = 40; t <= 140; t += 10) Bench_Update(65, t);
+    assert(Bench_Status()->state == BENCH_HOLDING && Bench_Status()->target_reached && gate);
+
+    /* The modeled load displaces the shaft and then keeps it stationary.
+     * Corrective PWM remains active past both stall and arrival deadlines. */
+    for (uint32_t t = 150; t <= 2500; t += 10) {
+        if (t % 100U == 0U) Bench_Ping(t);
+        Bench_Update(26, t);
+    }
+    assert(Bench_Status()->state == BENCH_HOLDING && Bench_Status()->armed);
+    assert(applied > Bench_Status()->safety.stall_pwm);
+    assert(Bench_Hold(0.07f));
+    assert(Bench_Status()->state == BENCH_MOVING && !Bench_Status()->target_reached);
+    Bench_Update(46, 2510);
+    for (uint32_t t = 2520; t <= 2620; t += 10) Bench_Update(46, t);
+    assert(Bench_Status()->state == BENCH_HOLDING && gate);
+    Bench_Stop();
+    assert(Bench_Status()->state == BENCH_DISARMED && !gate && applied == 0);
+    scenarios += 4;
+
+    assert(Bench_Arm(false));
+    assert(Bench_Hold(0.07f));
+    for (uint32_t t = 2630; t <= 2730; t += 10) {
+        Bench_Ping(t);
+        Bench_Update(46, t);
+    }
+    assert(Bench_Status()->state == BENCH_HOLDING);
+    assert(!Bench_SetHoldLimits(0.01f, 100));
+    /* Cross the configured error limit without crossing the travel limits. */
+    for (uint32_t t = 2740; t <= 2830; t += 10) Bench_Update(0U - 15U, t);
+    assert(Bench_Hold(0.07f)); /* Repeating the existing target cannot restart the timer. */
+    assert(!Bench_Hold(0.06f));
+    Bench_Update(0U - 15U, 2840);
+    fault_is(BENCH_FAULT_HOLD_ERROR);
+    scenarios += 2;
+
+    init();
+    configure();
+    assert(Bench_SetHoldLimits(0.075f, 100));
+    assert(Bench_Arm(true) && Bench_Hold(0.0f));
+    for (uint32_t t = 20; t <= 510; t += 10) Bench_Update(1, t);
+    assert(Bench_Status()->state == BENCH_HOLDING && gate);
+    Bench_Update(1, 520);
+    fault_is(BENCH_FAULT_LINK);
+    scenarios++;
+}
+
+static void pwm_limit_tests(void)
+{
+    init();
+    configure();
+    motor_pid_config_t p = {2000, 0, 0, 5, 0.02f, 0.05f};
+    assert(Bench_SetHoldLimits(0.1f, 1000));
+    assert(Bench_SetPID(&p, 100.0f, 0.002f));
+    assert(Bench_Arm(true) && Bench_Hold(0.1f));
+    Bench_Update(1, 20);
+    near(applied, 100.0f, 0.0f);
+    Bench_Stop();
+    assert(Bench_SetPID(&p, 63.5f, 0.002f));
+    assert(Bench_Arm(true) && Bench_Hold(-0.1f));
+    Bench_Update(1, 30);
+    near(applied, -63.5f, 0.0f);
+    Bench_Stop();
+    scenarios += 2;
+}
+
+static void follow_reference(uint32_t start_ms, uint32_t end_ms)
+{
+    /* Simulate an encoder following the prior tick's reference on the
+     * 1000-line output encoder configured by configure(). */
+    for (uint32_t t = start_ms; t <= end_ms; t += 10U) {
+        uint32_t raw = 1U + (uint32_t)lround(Bench_Status()->target_rad * (4000.0 / 6.28318530718));
+        Bench_Ping(t);
+        Bench_Update(raw, t);
+    }
+}
+
+static void profile_tests(void)
+{
+    init();
+    configure();
+    assert(Bench_SetHoldLimits(0.075f, 100));
+    assert(Bench_Arm(true));
+    assert(!Bench_HoldProfile(0.05f, 0.0f, 0.1f));
+    assert(!Bench_HoldProfile(0.05f, 11.0f, 0.1f));
+    assert(!Bench_HoldProfile(0.05f, 0.05f, 0.0001f));
+    assert(Bench_Status()->state == BENCH_ARMED);
+    assert(Bench_HoldProfile(0.05f, 0.05f, 0.1f));
+    near(Bench_Status()->goal_rad, 0.05f, 0.0f);
+    near(Bench_Status()->target_rad, 0.0f, 0.0f);
+    follow_reference(20, 260);
+    near(Bench_Status()->target_rad, 0.003125f, 1e-6f); /* Accelerating. */
+    assert(Bench_Status()->state == BENCH_MOVING && !Bench_Status()->target_reached);
+    assert(Bench_HoldProfile(0.05f, 0.05f, 0.1f)); /* Same goal leaves timing intact. */
+    assert(!Bench_HoldProfile(0.04f, 0.05f, 0.1f));
+    follow_reference(270, 760);
+    near(Bench_Status()->target_rad, 0.025f, 1e-6f); /* At cruising speed. */
+    follow_reference(770, 1260);
+    near(Bench_Status()->target_rad, 0.046875f, 1e-6f); /* Decelerating. */
+    follow_reference(1270, 1510);
+    near(Bench_Status()->target_rad, 0.05f, 0.0f);
+    assert(Bench_Status()->state == BENCH_MOVING); /* Still needs settling time. */
+    follow_reference(1520, 1700);
+    assert(Bench_Status()->state == BENCH_HOLDING && Bench_Status()->armed && gate);
+
+    assert(Bench_HoldProfile(0.025f, 0.1f, 0.2f)); /* Short downward triangular profile. */
+    near(Bench_Status()->target_rad, 0.05f, 0.0f);
+    follow_reference(1710, 2050);
+    near(Bench_Status()->target_rad, 0.03775f, 1e-6f);
+    follow_reference(2060, 2550);
+    assert(Bench_Status()->state == BENCH_HOLDING && Bench_Status()->target_reached);
+    near(Bench_Status()->target_rad, 0.025f, 0.0f);
+    assert(Bench_HoldProfile(0.06f, 0.1f, 0.2f));
+    follow_reference(2560, 2700);
+    Bench_Stop();
+    follow_reference(2710, 2800);
+    assert(Bench_Status()->state == BENCH_DISARMED && !gate);
+    near(applied, 0.0f, 0.0f);
+    scenarios += 7;
+}
+
 int main(void)
 {
-    encoder_tests(); pid_tests(); core_tests();
+    encoder_tests(); pid_tests(); core_tests(); hold_tests(); pwm_limit_tests(); profile_tests();
     printf("PASS: %u encoder/PID/control/safety software scenarios (hardware mock).\n", scenarios);
     return 0;
 }

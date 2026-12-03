@@ -31,7 +31,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(result["raw"], 0xFFFFFFFF)
 
     def test_nonfinite_and_invalid_types_rejected(self):
-        for key, value in (("position_rad", float("nan")), ("raw", True),
+        for key, value in (("position_rad", float("nan")), ("goal_rad", "1"), ("raw", True),
                            ("armed", 1), ("t_ms", -1), ("counts", 1 << 64)):
             packet = sample()
             packet[key] = value
@@ -118,12 +118,16 @@ class MetricTests(unittest.TestCase):
     def test_csv_headers_and_null_roundtrip(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "test.csv"
-            recorder = bench.CSVRecorder(path)
+            recorder = bench.CSVRecorder(path, degrees=True)
             recorder.write(sample())
+            recorder.write(dict(sample(target=0.1), goal_rad=0.2))
             recorder.close()
             rows = bench.read_csv(path)
             self.assertIsNone(rows[0]["position_rad"])
             self.assertFalse(rows[0]["feedback_valid"])
+            self.assertIsNone(rows[0]["goal_rad"])
+            self.assertEqual(rows[1]["goal_rad"], 0.2)
+            self.assertAlmostEqual(float(rows[1]["goal_deg"]), 11.45916, places=5)
             self.assertIn("host_utc", path.read_text().splitlines()[0])
 
     @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "matplotlib not installed")

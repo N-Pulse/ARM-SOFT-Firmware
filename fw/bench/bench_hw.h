@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#define BENCH_HARD_PWM_LIMIT 100.0f
+
 enum {
     BENCH_ASYNC_ESTOP = 1U, BENCH_ASYNC_RX = 2U,
     BENCH_ASYNC_LOOP = 4U, BENCH_ASYNC_LINK = 8U,

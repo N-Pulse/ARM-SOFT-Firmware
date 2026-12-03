@@ -43,7 +43,7 @@ The example limits mean +/-0.05 rad travel, at most 0.01 rad per move, 0.5 rad/s
 
 Replace **all** safety placeholders with physically justified values. For output counts/revolution `C`, a maximum velocity `V` rad/s gives approximately `C*V*dt/(2*pi)` counts per sample. Select the raw count anomaly allowance for the largest permitted sample interval (up to 0.05 s), with an explained margin; velocity is checked separately. `STALL_RAD` must be at least `2*pi/C` and reflect the displacement expected over the chosen stall interval at `STALL_PWM`; `STALL_PWM` must be positive and no greater than the configured PWM cap. Choose a settle velocity large enough for real encoder quantization/noise and small enough for safe completion. No universal physical thresholds are provided.
 
-Use `ack wiring` **last**, after checking the actual motor rating, selected supply voltage/current limit, encoder interface, ENA jumper, outputs and fixture. Configuration changes invalidate that acknowledgement. There is a hard 25% PWM ceiling; first commissioning should stay at 5% or below. Requested limits or gains beyond software bounds are rejected. There is no current-based software protection.
+Use `ack wiring` **last**, after checking the actual motor rating, selected supply voltage/current limit, encoder interface, ENA jumper, outputs and fixture. Configuration changes invalidate that acknowledgement. The PWM cap is configurable up to 100%. First commissioning should stay at 5% or below. Requested limits or gains beyond software bounds are rejected. There is no current-based software protection.
 
 ## C. Brief open-loop direction commissioning
 
