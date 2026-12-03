@@ -18,14 +18,15 @@ from motor_bench import CSVRecorder, SerialSession, draw_samples, read_csv
 RECORDINGS = Path(__file__).resolve().parents[1] / "recordings"
 ENCODER_LINES = 4096  # IEP3-4096, par canal et par tour moteur.
 GEAR_RATIO = 202.71657754  # Rapport du 14GPT marqué 203:1. Vérifier sur le montage.
-POSITION_TOLERANCE_DEG = 1
+POSITION_TOLERANCE_DEG = 3
 HOLD_ERROR_MS = 1000
-MAX_SPEED_DEG_S = 120
-MOTION_SPEED_DEG_S = 18.0
-MOTION_ACCEL_DEG_S2 = 9.0
-KP_PER_DEG = 50.0  # % PWM par degré d’écart.
-KI_PER_DEG = 0.0  # % PWM par degré-seconde d’erreur cumulée.
-KD_PER_DEG_S = 0.0  # % PWM par (°/s) de vitesse mesurée.
+MAX_SPEED_DEG_S = 250
+MOTION_SPEED_DEG_S = 20.0
+MOTION_ACCEL_DEG_S2 = 10.0
+KP_PER_DEG = 15.0  # % PWM par degré d’écart.
+KI_PER_DEG = 1.5  # % PWM par degré-seconde d’erreur cumulée.
+KD_PER_DEG_S = 0.10  # % PWM par (°/s) de vitesse mesurée.
+INTEGRAL_LIMIT_PWM_PERCENT = 25.0  # Contribution maximale du terme intégral, dans chaque sens.
 
 STATES = {
     "disarmed": "Désarmé", "armed": "Armé", "moving": "En déplacement",
@@ -87,7 +88,7 @@ def setup_commands(lower, upper, error, pwm, motion_speed=MOTION_SPEED_DEG_S,
     return (
         f"limits {minimum:.9g} {maximum:.9g} {span:.9g} {speed:.9g} {move_ms}",
         f"pid {math.degrees(KP_PER_DEG):.9g} {math.degrees(KI_PER_DEG):.9g} {math.degrees(KD_PER_DEG_S):.9g} "
-        f"{min(2, pwm):.9g} 0 {pwm:.9g} {math.radians(POSITION_TOLERANCE_DEG):.9g}",
+        f"{min(INTEGRAL_LIMIT_PWM_PERCENT, pwm):.9g} 0.02 {pwm:.9g} {math.radians(POSITION_TOLERANCE_DEG):.9g}",
         f"safety {count_limit} {stall_pwm:.9g} {math.radians(0.05):.9g} 1500 {math.radians(0.5):.9g}",
         f"hold_limits {math.radians(error):.9g} {HOLD_ERROR_MS}",
         "ack wiring",
@@ -266,7 +267,7 @@ class FingerBench:
         settings.pack(fill="x", pady=8)
         self.settings = []
         for index, (label, default) in enumerate((
-            ("Minimum (°)", "-2"), ("Maximum (°)", "60"), ("Écart sous charge (°)", "5"), ("PWM max (%)", "60"),
+            ("Minimum (°)", "-2"), ("Maximum (°)", "120"), ("Écart sous charge (°)", "5"), ("PWM max (%)", "80"),
             ("Vitesse rampe (°/s)", f"{MOTION_SPEED_DEG_S:g}"),
             ("Accélération (°/s²)", f"{MOTION_ACCEL_DEG_S2:g}"),
         )):
