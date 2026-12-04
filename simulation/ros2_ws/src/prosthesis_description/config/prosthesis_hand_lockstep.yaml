@@ -10,7 +10,7 @@ joint_state_broadcaster:
   ros__parameters: {}
 fw_hand_controller:
   ros__parameters:
-    automatic_test: true
+    automatic_test: false
     automatic_test_limit: 15
     test_csv_directory: "/home/margaux/ARM-SOFT-sim-new/results/hand-feedback"
     preserve_others: true

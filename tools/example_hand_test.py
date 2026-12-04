@@ -80,7 +80,7 @@ class HandTest(Node):
 
     def connect(self):
         parameters = AsyncParameterClient(self, "/fw_hand_controller")
-        if not parameters.wait_for_service(timeout_sec=5):
+        if not parameters.wait_for_services(timeout_sec=5):
             raise RuntimeError("Controller parameter service unavailable.")
         future = parameters.get_parameters(["automatic_test"])
         rclpy.spin_until_future_complete(self, future, timeout_sec=5)
