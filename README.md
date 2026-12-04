@@ -1027,7 +1027,217 @@ Special actions: -3 HOLD_CURRENT, -2 real firmware NEUTRAL, -1 masked motor targ
 
 The current manual operator lease is 500 wall ms. Keep publishing valid heartbeat messages (the console uses 20 Hz); loss stops actuation and requires explicit restart. A one-shot `{enabled: true}` with default fields works only for the automatic test, **not** manual control. A client should verify matching session/run, phase 2, armed/enabled state and command revision in HandState; acknowledgement is not convergence.
 
-**Decoding:** the implemented connection point is this ROS input. Direct USB/UART communication with a decoding board is **not implemented**. The existing inner C PID/Gazebo loop does not require changes to accept commands through this ROS interface. Remote clients cannot use another machine's monotonic clock directly; timestamps/session handling must be adapted locally on the simulation VM.
+
+## Decoding → native firmware → Gazebo
+
+The decoding adapter receives movement frames, checks their format and CRC,
+and forwards the corresponding actions to the native C firmware through ROS.
+The firmware PID controls the Gazebo hand using simulation feedback.
+
+USB serial communication was tested with a real STM32 sender.
+Bluetooth/BLE connections are not currently implemented.
+
+### Before starting
+
+Follow the simulation installation instructions above.
+
+Install the serial dependency:
+
+```bash
+sudo apt install python3-serial
+```
+
+In `simulation/ros2_ws/src/prosthesis_description/config/prosthesis_hand_lockstep.yaml`,
+set:
+
+```yaml
+automatic_test: false
+```
+
+If you changed this setting, close the running simulation and rebuild:
+
+```bash
+cd ~/ARM-SOFT-sim-new/simulation/ros2_ws
+source /opt/ros/jazzy/setup.bash
+
+colcon build --symlink-install \
+  --packages-select npulse_sim_control prosthesis_description
+```
+
+### 1. Start Gazebo
+
+In a first terminal:
+
+```bash
+cd ~/ARM-SOFT-sim-new/simulation/ros2_ws
+source /opt/ros/jazzy/setup.bash
+source install/setup.bash
+
+export GZ_SIM_RESOURCE_PATH="$PWD/install/prosthesis_description/share${GZ_SIM_RESOURCE_PATH:+:$GZ_SIM_RESOURCE_PATH}"
+
+ros2 launch prosthesis_description gazebo_hand_lockstep.launch.py
+```
+
+Keep Gazebo playing. Do not run `sim_hand.py`, the automatic test or another
+command publisher alongside the decoding adapter.
+
+### 2. Choose a connection mode
+
+Run the following commands in a second terminal.
+
+#### Demo: no decoding board needed
+
+```bash
+cd ~/ARM-SOFT-sim-new
+source /opt/ros/jazzy/setup.bash
+source simulation/ros2_ws/install/setup.bash
+
+python3 tools/decoding_sim_bridge.py \
+  --demo --arm --limit 15
+```
+
+An internal simulated sender exchanges protocol frames and sends a predefined
+movement sequence. Edit `codes` in `DemoStream`, inside
+`tools/decoding_sim_bridge.py`, to change this sequence.
+The last command is maintained after the sequence finishes.
+
+#### Real decoding board over USB serial
+
+Connect the board. If using UTM, pass the USB device through to Ubuntu.
+Find its serial port:
+
+```bash
+cd ~/ARM-SOFT-sim-new
+python3 -m serial.tools.list_ports -v
+```
+
+Replace `/dev/ttyACM0` below with the actual port.
+
+**Full protocol, with handshake:**
+
+```bash
+cd ~/ARM-SOFT-sim-new
+source /opt/ros/jazzy/setup.bash
+source simulation/ros2_ws/install/setup.bash
+
+python3 tools/decoding_sim_bridge.py \
+  --port /dev/ttyACM0 --baud 115200 \
+  --arm --limit 15 \
+  --link-loss hold
+```
+
+The adapter sends SYNC, receives HELLO and replies ACK/NACK before accepting DATA.
+
+**DATA-only integration mode, without handshake:**
+
+Use this if the sender streams DATA but does not implement the handshake.
+This was the mode used for the STM32 integration test.
+
+```bash
+cd ~/ARM-SOFT-sim-new
+source /opt/ros/jazzy/setup.bash
+source simulation/ros2_ws/install/setup.bash
+
+python3 tools/decoding_sim_bridge.py \
+  --port /dev/ttyACM0 --baud 115200 \
+  --no-handshake \
+  --arm --limit 15 \
+  --link-loss hold
+```
+
+This mode sends no serial replies. DATA format and CRC checks remain active.
+
+### Options
+
+- `--demo`: use the internal simulated decoding sender.
+- `--port DEVICE`: receive bytes from a real serial device instead of the demo.
+- `--baud 115200`: serial baud rate; must match the sender.
+- `--arm`: authorize activation of the native firmware and simulated movements.
+- `--dry-run`: check communication and print actions without controlling Gazebo.
+  Use instead of `--arm`; ROS and Gazebo are not required.
+- `--no-handshake`: accept valid DATA directly, without SYNC/HELLO/ACK.
+  Use with `--port`, not with `--demo`.
+- `--limit 15`: cap the signed motor command at ±15%.
+  This is converted into simulated torque, not a direct speed or angle limit.
+- `--link-loss hold`: retain the last target if valid DATA stops arriving.
+  The PID continues controlling that target.
+- `--link-loss stop`: request STOP and exit after 160 ms without valid DATA.
+- `--duration 12`: stop after 12 wall-clock seconds.
+  Omit this option to run until Ctrl+C.
+
+**Ctrl+C requests STOP.** In hold mode, loss of decoding messages retains the
+target; this differs from stopping the adapter or losing its ROS heartbeat.
+
+### Movement codes
+
+The DATA class byte uses these exact values:
+
+| Code | Movement |
+|---|---|
+| `0x80` | REST → firmware NEUTRAL pose |
+| `0x40` | OPEN_HAND |
+| `0x20` | CLOSE_HAND |
+| `0x06` | PINCH |
+| `0x10` | ROTATE_WRIST_L |
+| `0x08` | ROTATE_WRIST_R |
+
+REST commands the firmware NEUTRAL pose; it does not mean “hold the current pose”.
+Individual finger commands and wrist flexion are not included in this decoding
+message mapping.
+
+### DATA format
+
+Each DATA frame contains seven bytes:
+
+```text
+0x10 | sequence | 0x04 | status | movement code | CRC low | CRC high
+```
+
+CRC: CRC-16/CCITT-FALSE, calculated over the first five bytes.
+Status values: `0x01` normal, `0x02` warning, `0x03` error.
+The adapter reports status changes; status alone does not currently block motion.
+
+Send DATA periodically, including when the movement remains unchanged.
+The expected inactivity timeout is 160 ms.
+Repeated identical commands maintain communication without restarting the target.
+Movement changes less than 50 ms after the previous accepted change may be ignored.
+
+### Checking communication
+
+For a DATA-only sender, test without moving the hand:
+
+```bash
+cd ~/ARM-SOFT-sim-new
+
+python3 tools/decoding_sim_bridge.py \
+  --port /dev/ttyACM0 --baud 115200 \
+  --no-handshake --dry-run --duration 12
+```
+
+Expected output includes `ACTION` and `DRY ROS command`.
+With Gazebo enabled, `ROS requested` confirms that an action was submitted,
+not that the target position has already been reached.
+
+Common messages:
+
+- `data_before_work`: DATA arrived before the handshake completed.
+  For a DATA-only sender, use `--no-handshake`.
+- `bad_length` or CRC errors: check frame format, serial settings and USB interface.
+- `unknown_class`: movement code is not in the supported mapping.
+- `LINK_TIMEOUT`: no valid DATA was received within 160 ms.
+- `Write timeout`: check that the selected interface accepts protocol writes.
+  Use `--no-handshake` only when intentionally testing a DATA-only sender.
+
+Only one program should open the serial port at a time.
+
+### Current validation scope
+
+Real STM32 → USB serial → ROS → native C firmware → Gazebo movements
+has been demonstrated in DATA-only mode with hold-on-link-loss behaviour.
+
+The complete handshake with the real sender remains to be tested.
+The simulation currently uses zero gravity and simplified, uncalibrated mechanics.
+
 
 ## Troubleshooting
 
