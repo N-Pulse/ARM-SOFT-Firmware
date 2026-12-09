@@ -11,12 +11,12 @@ MOTORS = ('thumb', 'index', 'middle', 'ring', 'little', 'wrist_x', 'wrist_y', 'p
 ACTIONS = ('OPEN_HAND', 'CLOSE_HAND', 'PINCH', 'ROTATE_WRIST_R', 'ROTATE_WRIST_L',
            'THUMB_OPEN', 'THUMB_CLOSE', 'INDEX_OPEN', 'INDEX_CLOSE',
            'MIDDLE_OPEN', 'MIDDLE_CLOSE', 'RING_OPEN', 'RING_CLOSE',
-           'LITTLE_OPEN', 'LITTLE_CLOSE', 'WRIST_PALM', 'WRIST_DORSI')
+           'LITTLE_OPEN', 'LITTLE_CLOSE', 'WRIST_PALM', 'WRIST_DORSI', 'GRASPING', 'PINCHING')
 FIELDS = ('target', 'reference', 'position', 'velocity', 'requested_percent',
           'applied_percent', 'feedback_age_ms', 'kp', 'ki', 'kd')
 GROUPS = ((0, 2), (2, 3), (5, 3), (8, 3), (11, 3))
 HELP = (
-    'start | neutral | rest | open | close | pinch\n'
+    'start | neutral | rest | open | close | pinch | grasp | pinching\n'
     'NAME_open | NAME_close (thumb, index, middle, ring, little)\n'
     'wrist_palm | wrist_dorsi | wrist_right | wrist_left\n'
     'NAME DEG [LIMIT] (e.g. index 20 or index 20 15; LIMIT in %)\n'
@@ -167,6 +167,8 @@ def main():
                 "open": "OPEN_HAND",
                 "close": "CLOSE_HAND",
                 "pinch": "PINCH",
+                "grasp": "GRASPING",
+                "pinching": "PINCHING",
                 "wrist_palm": "WRIST_PALM",
                 "wrist_dorsi": "WRIST_DORSI",
                 "wrist_right": "ROTATE_WRIST_R",

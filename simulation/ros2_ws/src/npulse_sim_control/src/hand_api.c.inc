@@ -73,7 +73,7 @@ static bool sync_command(int action,uint8_t mask,const double targets[8],uint8_t
  if(action==-2){
   for(unsigned i=0;i<8;++i)values[i]=MotorMap_GetPose(MOTOR_POSE_NEUTRAL,(motor_id_t)i);
  }else{
-  if(action<0||action>ACTION_WRIST_DORSI)return false;
+  if(action<0||action>ACTION_PINCHING)return false;
   sim_diagnostics_t diag;SimSession_GetDiagnostics(&diag);
   if(!diag.armed)return false;
   for(unsigned i=0;i<8;++i){
@@ -81,7 +81,17 @@ static bool sync_command(int action,uint8_t mask,const double targets[8],uint8_t
    before[i]=m.target_position;
   }
   uint32_t key=Motor_Lock(),epoch=MotorSafety_EpochLocked();Motor_Unlock(key);
+  /* Grip uses production contact-seeking drive, not position targets.
+   Production grip ceiling is currently 10%; reject a lower operator limit. */
+  if((action==ACTION_GRASPING || action==ACTION_PINCHING) && limit<10)
+    return false;
   intent_t intent={.id=(intent_id_t)action,.epoch=epoch};IntentRouter_Handle(&intent);
+  if(action==ACTION_GRASPING || action==ACTION_PINCHING) {
+    uint32_t selected=0,contacted=0;
+    Motor_GetGripMasks(&selected,&contacted);
+    const uint32_t expected=(action==ACTION_GRASPING)?31U:3U;
+    return selected==expected && MotorSafety_GetStopCauses()==0;
+  }
   uint8_t changed=255;
   if(preserve && action>=ACTION_THUMB_OPEN && action<=ACTION_LITTLE_CLOSE)
    changed=(uint8_t)(1U<<((action-ACTION_THUMB_OPEN)/2));

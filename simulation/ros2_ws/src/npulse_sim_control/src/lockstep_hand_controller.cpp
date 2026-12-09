@@ -177,7 +177,7 @@ public:
     if(active_){if(msg->enabled)test_start_=true;else test_stop_=true;}
     return;
    }
-   if(!active_ || !msg->session || !msg->limit || msg->limit>100 || msg->action < -3 || msg->action > 16)return;
+   if(!active_ || !msg->session || !msg->limit || msg->limit>100 || msg->action < -3 || msg->action > 18)return;
    if(msg->action==-1 && !msg->target_mask)return;
    for(double q:msg->targets)if(!std::isfinite(q)||std::abs(q)>2)return;
    auto now=wall_ns();if(msg->wall_ns>now || now-msg->wall_ns>timeout_ns_)return;
@@ -251,7 +251,9 @@ public:
    const std::array<int,5> first={0,2,5,8,11},count={2,3,3,3,3};
    bool hold=new_coupling_run || cached_.action==-3;
    unsigned changed=0;
-   if(cached_.action==-1)changed=cached_.target_mask;
+   if(cached_.action==17)changed=31;
+   else if(cached_.action==18)changed=3;
+   else if(cached_.action==-1)changed=cached_.target_mask;
    else if(cached_.action==-2 || (cached_.action>=0 && cached_.action<=2))changed=255;
    else if(cached_.action>=5 && cached_.action<=14)changed=1U<<((cached_.action-5)/2);
    for(size_t m=0;m<5;++m)for(int j=first[m];j<first[m]+count[m];++j){
