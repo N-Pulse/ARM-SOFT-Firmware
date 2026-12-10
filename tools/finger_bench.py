@@ -267,7 +267,7 @@ class FingerBench:
         settings.pack(fill="x", pady=8)
         self.settings = []
         for index, (label, default) in enumerate((
-            ("Minimum (°)", "-2"), ("Maximum (°)", "120"), ("Écart sous charge (°)", "5"), ("PWM max (%)", "80"),
+            ("Minimum (°)", "-2"), ("Maximum (°)", "80"), ("Écart sous charge (°)", "5"), ("PWM max (%)", "80"),
             ("Vitesse rampe (°/s)", f"{MOTION_SPEED_DEG_S:g}"),
             ("Accélération (°/s²)", f"{MOTION_ACCEL_DEG_S2:g}"),
         )):
