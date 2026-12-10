@@ -85,7 +85,50 @@ itself, before either task exists.
 Force ADC conversion still needs a shared acquisition implementation. Physical Bluetooth
 delivery and force acquisition have not been validated on the board.
 
-Validation:
+## Gazebo to a BLE haptics receiver
+
+The Gazebo host can act as the BLE peripheral for one Arduino haptics receiver.
+Source the ROS 2 environment and the built simulation workspace, launch the
+lockstep hand in Gazebo, and use a Linux host or VM with a BlueZ Bluetooth
+adapter that supports advertising. Install the bridge dependency in a Python
+environment that can import the ROS packages, for example in a venv created
+with `--system-site-packages`.
+
+```bash
+python3 -m pip install 'bless==0.3.0'
+```
+
+Run these in separate ROS-enabled terminals from the repository root:
+
+```bash
+python3 tools/gazebo_contact_feedback.py --object contact_test_block
+python3 tools/gazebo_haptics_bridge.py
+```
+
+Use the exact Gazebo model name for `--object`. Set the Arduino's sender
+address to the BLE address of the host adapter advertising `N-Pulse SIM`.
+The service and characteristics use the UUIDs from the Arduino sketch.
+The Arduino needs signed little-endian flex decoding and per-field sentinel
+handling before driving the actuators.
+
+The bridge reads filtered forces in newtons from `/haptics/contact_forces`
+and differential wrist motor angles from `/fw_hand_controller/hand_state`.
+It inverts the fit above to obtain virtual millivolts and clamps negative
+results to zero. The eight data bytes are three little-endian uint16 values
+in thumb/index/middle order, followed by signed little-endian flex in whole
+degrees. Missing or stale pressure uses `FF FF` and missing or stale flex
+uses `FF 7F`. The bridge answers SYNC and caches a complete DATA frame for each
+read, refreshing it at most once every 7 ms. The Arduino continues writing a
+100 ms heartbeat. This path uses the Gazebo host's BLE adapter and simulation
+samples.
+
+Offline tests for the handshake, simulated payload, expiration and GATT setup:
+
+```bash
+python3 -m unittest discover -s tests/simulation -p test_gazebo_haptics_bridge.py
+```
+
+## Firmware validation
 
 ```sh
 python3 tests/lifecycle/run_tests.py --haptics --sanitize

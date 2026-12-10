@@ -1034,8 +1034,9 @@ The decoding adapter receives movement frames, checks their format and CRC,
 and forwards the corresponding actions to the native C firmware through ROS.
 The firmware PID controls the Gazebo hand using simulation feedback.
 
-USB serial communication was tested with a real STM32 sender.
-Bluetooth/BLE connections are not currently implemented.
+The decoding adapter was tested with a real STM32 sender over USB serial. See
+[Gazebo haptics](docs/HAPTICS.md#gazebo-to-a-ble-haptics-receiver) for the BLE
+feedback bridge from Gazebo to the Arduino receiver.
 
 ### Before starting
 
