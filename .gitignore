@@ -24,3 +24,6 @@ __pycache__/
 desktop.ini
 /Debug/*
 !/Debug/makefile
+
+# Workspace VS Code personnel
+/ARM-SOFT-Firmware.code-workspace

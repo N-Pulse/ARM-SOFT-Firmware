@@ -6,8 +6,12 @@
 #define WRIST_CONTROL_MS 10U
 #define WRIST_MAX_CONTROL_MS 50U
 #define WRIST_HEARTBEAT_MS 500U
+#ifndef WRIST_M1_MAX_PWM_PERCENT
 #define WRIST_M1_MAX_PWM_PERCENT 50.0f
+#endif
+#ifndef WRIST_M2_MAX_PWM_PERCENT
 #define WRIST_M2_MAX_PWM_PERCENT 50.0f
+#endif
 static inline float Wrist_MaxPWM(unsigned motor)
 {
     return motor == 0 ? WRIST_M1_MAX_PWM_PERCENT : WRIST_M2_MAX_PWM_PERCENT;

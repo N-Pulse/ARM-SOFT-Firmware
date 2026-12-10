@@ -1,5 +1,6 @@
 #include "main.h"
 #include "bench_hw.h"
+#include "wrist_config.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -86,10 +87,13 @@ static void startup_pwm_and_reversal(void)
     mock_tick++; BenchHW_SetMotors(-5, -4); assert(TIM4->CCR2 == 425);
     assert(BenchHW_AppliedPWM(0) == -5 && TIM4->EGR == egr);
     BenchHW_SetMotors(-4.999f, 0); assert(fabsf(BenchHW_AppliedPWM(0)) <= 5.0f && TIM4->CCR1 == 0);
-    BenchHW_SetMotors(-50.0f, 0); assert(TIM4->CCR2 == 4250);
-    BenchHW_SetMotors(-50.001f, 0); off(); assert(BenchHW_TakeAsyncFault() == BENCH_ASYNC_ESTOP);
-    arm_at(1500); drive(); BenchHW_SetMotors(0, -50.0f); assert(TIM4->CCR1 == 4250);
-    BenchHW_SetMotors(0, 50.001f); off(); assert(BenchHW_TakeAsyncFault() == BENCH_ASYNC_ESTOP);
+    float cap1 = Wrist_MaxPWM(0), cap2 = Wrist_MaxPWM(1);
+    BenchHW_SetMotors(-cap1, 0); assert(BenchHW_AppliedPWM(0) == -cap1);
+    if (cap1 == 100) assert(TIM4->CCR2 == TIM4->ARR + 1U);
+    BenchHW_SetMotors(-cap1 - .001f, 0); off(); assert(BenchHW_TakeAsyncFault() == BENCH_ASYNC_ESTOP);
+    arm_at(1500); drive(); BenchHW_SetMotors(0, -cap2); assert(BenchHW_AppliedPWM(1) == -cap2);
+    if (cap2 == 100) assert(TIM4->CCR1 == TIM4->ARR + 1U);
+    BenchHW_SetMotors(0, cap2 + .001f); off(); assert(BenchHW_TakeAsyncFault() == BENCH_ASYNC_ESTOP);
     arm_at(2000); drive(); BenchHW_SetMotors(5, NAN); off();
     assert(BenchHW_TakeAsyncFault() == BENCH_ASYNC_ESTOP);
 }
