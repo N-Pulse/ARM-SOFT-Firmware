@@ -1,5 +1,4 @@
 build/
 recordings/
-profiles.json
 .venv/
 __pycache__/

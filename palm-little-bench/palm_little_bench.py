@@ -14,6 +14,7 @@ from bench_client import (AXES, BASIC_FIELDS, FIELDS, Cancelled, SerialLink, def
                           settings_command, validate_profile)
 
 
+AXIS_DISPLAY_ORDER = ("little", "palm")
 STATE = {"disarmed": "Désarmé", "armed": "Armé", "moving": "En mouvement",
          "holding": "Maintien actif", "fault": "Défaut"}
 MESSAGE = {
@@ -66,7 +67,7 @@ class Curves:
         self.source = tk.StringVar(self.window, value="Mesures de la session")
         header = ttk.Frame(self.window, padding=8)
         header.pack(fill="x")
-        ttk.Combobox(header, textvariable=self.axis, values=[axis.upper() for axis in AXES],
+        ttk.Combobox(header, textvariable=self.axis, values=[axis.upper() for axis in AXIS_DISPLAY_ORDER],
                      state="readonly", width=9).pack(side="left")
         ttk.Button(header, text="Ouvrir un CSV", command=self.open_csv).pack(side="left", padx=6)
         ttk.Button(header, text="Session", command=self.live).pack(side="left")
@@ -140,7 +141,7 @@ class App:
         self.curves = None
         self.closing = False
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="palm-little-command")
-        self.axis = "palm"
+        self.axis = AXIS_DISPLAY_ORDER[0]
         self.axis_choice = tk.StringVar(root, value=self.axis)
         self.port = tk.StringVar(root, value=port or "")
         self.status = tk.StringVar(root, value="Choisissez le port USB ST-LINK.")
@@ -188,7 +189,7 @@ class App:
 
         live = ttk.Frame(page)
         live.pack(fill="x", pady=(0, 8))
-        for i, axis in enumerate(AXES):
+        for i, axis in enumerate(AXIS_DISPLAY_ORDER):
             card = ttk.LabelFrame(live, text=axis.upper(), padding=8)
             card.grid(row=0, column=i, sticky="ew", padx=(0, 6) if i == 0 else (6, 0))
             live.columnconfigure(i, weight=1, uniform="axis")
@@ -197,7 +198,7 @@ class App:
         controls = ttk.Frame(page)
         controls.pack(fill="x", pady=(0, 8))
         ttk.Label(controls, text="Commander").pack(side="left", padx=(0, 8))
-        for axis in AXES:
+        for axis in AXIS_DISPLAY_ORDER:
             button = ttk.Radiobutton(controls, text=axis.upper(), value=axis, variable=self.axis_choice,
                                      command=self.switch, style="Axis.TRadiobutton")
             button.pack(side="left", padx=(0, 4))
